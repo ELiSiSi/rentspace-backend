@@ -1,0 +1,9 @@
+﻿overrides:
+  fastify: 5.12.7
+
+allowBuilds:
+  '@prisma/client': true
+  '@prisma/engines': true
+  esbuild: true
+  prisma: true
+  '@scarf/scarf': false

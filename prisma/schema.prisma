@@ -1,0 +1,284 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  GUEST
+  HOST
+  ADMIN
+}
+
+enum ListingStatus {
+  DRAFT
+  PUBLISHED
+  SUSPENDED
+}
+
+enum QuoteStatus {
+  OPEN
+  USED
+  EXPIRED
+}
+
+enum BookingStatus {
+  PENDING_HOLD
+  AWAITING_PAYMENT
+  CONFIRMED
+  EXPIRED
+  PAYMENT_FAILED
+  CANCELLED
+}
+
+enum PaymentAttemptStatus {
+  INITIATED
+  SUCCEEDED
+  FAILED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique @db.VarChar(320)
+  passwordHash String   @db.VarChar(255)
+  fullName     String   @db.VarChar(120)
+  role         UserRole @default(GUEST)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  properties                Property[]
+  quotes                    Quote[]
+  bookings                  Booking[]            @relation("GuestBookings")
+  idempotencyRecords        IdempotencyRecord[]
+  auditEvents               AuditEvent[]         @relation("AuditActor")
+  availabilityBlocksCreated AvailabilityBlock[]  @relation("BlockCreator")
+
+  @@map("users")
+}
+
+model Property {
+  id          String        @id @default(cuid())
+  hostId      String
+  title       String        @db.VarChar(180)
+  description String?       @db.Text
+  city        String        @db.VarChar(100)
+  address     String        @db.VarChar(300)
+  status      ListingStatus @default(DRAFT)
+  createdAt   DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime      @updatedAt @db.Timestamptz(3)
+
+  host       User              @relation(fields: [hostId], references: [id], onDelete: Restrict)
+  units      Unit[]
+  images     PropertyImage[]
+  amenities  PropertyAmenity[]
+
+  @@index([city, status])
+  @@index([hostId])
+  @@index([status, createdAt])
+  @@map("properties")
+}
+
+model Unit {
+  id              String   @id @default(cuid())
+  propertyId      String
+  name            String   @db.VarChar(120)
+  maxGuests       Int
+  currency        String   @default("EGP") @db.Char(3)
+  cleaningFeeMinor BigInt   @default(0)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  property         Property           @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  availabilityBlocks AvailabilityBlock[]
+  nightlyPrices    NightlyPrice[]
+  quotes           Quote[]
+  bookings         Booking[]
+
+  @@index([propertyId, isActive])
+  @@map("units")
+}
+
+model Amenity {
+  id         String   @id @default(cuid())
+  name       String   @unique @db.VarChar(100)
+  slug       String   @unique @db.VarChar(120)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  properties PropertyAmenity[]
+
+  @@map("amenities")
+}
+
+model PropertyAmenity {
+  propertyId String
+  amenityId  String
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  amenity  Amenity  @relation(fields: [amenityId], references: [id], onDelete: Restrict)
+
+  @@id([propertyId, amenityId])
+  @@index([amenityId])
+  @@map("property_amenities")
+}
+
+model PropertyImage {
+  id         String   @id @default(cuid())
+  propertyId String
+  url        String   @db.Text
+  altText    String?  @db.VarChar(255)
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([propertyId, sortOrder])
+  @@map("property_images")
+}
+
+model AvailabilityBlock {
+  id          String   @id @default(cuid())
+  unitId      String
+  createdById String?
+  startDate   DateTime @db.Date
+  endDate     DateTime @db.Date
+  reason      String?  @db.VarChar(255)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  unit      Unit  @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  createdBy User? @relation("BlockCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([unitId, startDate, endDate])
+  @@map("availability_blocks")
+}
+
+model NightlyPrice {
+  id        String   @id @default(cuid())
+  unitId    String
+  date      DateTime @db.Date
+  priceMinor BigInt
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@unique([unitId, date])
+  @@index([date])
+  @@map("nightly_prices")
+}
+
+model Quote {
+  id                String      @id @default(cuid())
+  userId            String
+  unitId            String
+  checkIn           DateTime    @db.Date
+  checkOut          DateTime    @db.Date
+  guestCount        Int
+  nightlyTotalMinor BigInt
+  cleaningFeeMinor  BigInt
+  serviceFeeMinor   BigInt
+  totalPriceMinor   BigInt
+  currency          String      @db.Char(3)
+  status            QuoteStatus @default(OPEN)
+  expiresAt         DateTime    @db.Timestamptz(3)
+  usedAt            DateTime?   @db.Timestamptz(3)
+  createdAt         DateTime    @default(now()) @db.Timestamptz(3)
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  unit    Unit     @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  booking Booking?
+
+  @@index([userId, createdAt])
+  @@index([unitId, checkIn, checkOut])
+  @@index([status, expiresAt])
+  @@map("quotes")
+}
+
+model Booking {
+  id                String        @id @default(cuid())
+  guestId           String
+  unitId            String
+  quoteId           String?       @unique
+  checkIn           DateTime      @db.Date
+  checkOut          DateTime      @db.Date
+  guestCount        Int
+  status            BookingStatus @default(PENDING_HOLD)
+  holdExpiresAt     DateTime?     @db.Timestamptz(3)
+  nightlyTotalMinor BigInt
+  cleaningFeeMinor  BigInt
+  serviceFeeMinor   BigInt
+  totalPriceMinor   BigInt
+  currency          String        @db.Char(3)
+  confirmedAt       DateTime?     @db.Timestamptz(3)
+  cancelledAt       DateTime?     @db.Timestamptz(3)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @db.Timestamptz(3)
+
+  guest           User             @relation("GuestBookings", fields: [guestId], references: [id], onDelete: Restrict)
+  unit            Unit             @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  quote           Quote?           @relation(fields: [quoteId], references: [id], onDelete: SetNull)
+  paymentAttempts PaymentAttempt[]
+
+  @@index([guestId, createdAt])
+  @@index([unitId, checkIn, checkOut, status])
+  @@index([status, holdExpiresAt])
+  @@map("bookings")
+}
+
+model PaymentAttempt {
+  id                String               @id @default(cuid())
+  bookingId         String
+  status            PaymentAttemptStatus @default(INITIATED)
+  amountMinor       BigInt
+  currency          String               @db.Char(3)
+  idempotencyKey    String?              @db.VarChar(255)
+  providerReference String?              @unique @db.VarChar(255)
+  result            Json?
+  createdAt         DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime             @updatedAt @db.Timestamptz(3)
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+
+  @@unique([bookingId, idempotencyKey])
+  @@index([bookingId, status])
+  @@map("payment_attempts")
+}
+
+model IdempotencyRecord {
+  id             String   @id @default(cuid())
+  userId         String
+  operation      String   @db.VarChar(120)
+  key            String   @db.VarChar(255)
+  requestHash    String   @db.VarChar(64)
+  responseStatus Int?
+  responseBody   Json?
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt      DateTime? @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, operation, key])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+
+model AuditEvent {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String   @db.VarChar(120)
+  entityType String   @db.VarChar(120)
+  entityId   String?  @db.VarChar(255)
+  metadata   Json?
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_events")
+}
