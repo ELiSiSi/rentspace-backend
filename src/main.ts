@@ -34,7 +34,9 @@ async function bootstrap(): Promise<void> {
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Rehletna Stay Backend')
-    .setDescription('Property discovery and booking API')
+    .setDescription(
+      'Property discovery and booking API. Runtime role requirements: Guests can manage their own quotes, bookings, and payments; Hosts can manage their owned properties and units; Admins can moderate properties and review all bookings.',
+    )
     .setVersion('1.0.0')
     .addBearerAuth(
       {

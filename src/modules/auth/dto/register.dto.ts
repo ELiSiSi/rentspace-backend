@@ -1,4 +1,5 @@
 ﻿import { Transform } from 'class-transformer';
+import { ApiProperty } from '@nestjs/swagger';
 import {
   IsEmail,
   IsString,
@@ -7,6 +8,7 @@ import {
 } from 'class-validator';
 
 export class RegisterDto {
+  @ApiProperty({ format: 'email', maxLength: 320 })
   @Transform(({ value }) =>
     typeof value === 'string' ? value.trim().toLowerCase() : value,
   )
@@ -14,11 +16,17 @@ export class RegisterDto {
   @MaxLength(320)
   email!: string;
 
+  @ApiProperty({
+    minLength: 12,
+    maxLength: 72,
+    writeOnly: true,
+  })
   @IsString()
   @MinLength(12)
   @MaxLength(72)
   password!: string;
 
+  @ApiProperty({ minLength: 2, maxLength: 120 })
   @Transform(({ value }) =>
     typeof value === 'string' ? value.trim() : value,
   )

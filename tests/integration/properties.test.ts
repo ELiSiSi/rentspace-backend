@@ -80,6 +80,12 @@ describe('Properties integration', () => {
     jwtService = app.get(JwtService);
     configService = app.get(ConfigService);
 
+    await prisma.amenity.upsert({
+      where: { slug: 'wifi' },
+      update: { name: 'Wi-Fi' },
+      create: { slug: 'wifi', name: 'Wi-Fi' },
+    });
+
     const host1 = await createTestUser(UserRole.HOST);
     host1Id = host1.user.id;
     host1Token = host1.token;
@@ -128,6 +134,8 @@ describe('Properties integration', () => {
         city: 'Cairo',
         address: 'Zamalek, Nile St.',
         description: 'Breathtaking view',
+        imageUrls: ['https://images.example.test/nile-villa.jpg'],
+        amenitySlugs: ['wifi'],
       },
     });
 
@@ -137,6 +145,11 @@ describe('Properties integration', () => {
     expect(body.id).toBeTruthy();
     expect(body.status).toBe(ListingStatus.DRAFT);
     expect(body.hostId).toBe(host1Id);
+    expect(body.images).toHaveLength(1);
+    expect(body.images[0].url).toBe(
+      'https://images.example.test/nile-villa.jpg',
+    );
+    expect(body.amenities[0].amenity.slug).toBe('wifi');
 
     testPropertyId = body.id;
   });
@@ -195,6 +208,46 @@ describe('Properties integration', () => {
     });
 
     expect(res.statusCode).toBe(404);
+  });
+
+  it('lets the owner replace property images and amenities', async () => {
+    const res = await app.getHttpAdapter().getInstance().inject({
+      method: 'PATCH',
+      url: `/host/properties/${testPropertyId}`,
+      headers: { authorization: `Bearer ${host1Token}` },
+      payload: {
+        imageUrls: ['https://images.example.test/updated-villa.jpg'],
+        amenitySlugs: [],
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().images).toHaveLength(1);
+    expect(res.json().images[0].url).toBe(
+      'https://images.example.test/updated-villa.jpg',
+    );
+    expect(res.json().amenities).toHaveLength(0);
+  });
+
+  it('rejects unknown amenity slugs without creating a property', async () => {
+    const res = await app.getHttpAdapter().getInstance().inject({
+      method: 'POST',
+      url: '/host/properties',
+      headers: { authorization: `Bearer ${host1Token}` },
+      payload: {
+        title: 'Unknown Amenity Test',
+        city: 'Cairo',
+        address: 'Test address',
+        amenitySlugs: ['not-in-catalog'],
+      },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(
+      await prisma.property.count({
+        where: { hostId: host1Id, title: 'Unknown Amenity Test' },
+      }),
+    ).toBe(0);
   });
 
   it('rejects non-admin users trying to publish a property with 403', async () => {

@@ -12,9 +12,14 @@
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
+  ApiBadRequestResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiQuery,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 
 import { UserRole } from '@prisma/client';
@@ -38,6 +43,22 @@ export class PropertiesController {
   @Get('properties')
   @ApiOperation({ summary: 'Search published properties' })
   @ApiOkResponse({ description: 'Published properties returned' })
+  @ApiQuery({ name: 'city', type: 'string', required: false })
+  @ApiQuery({
+    name: 'page',
+    type: 'integer',
+    required: false,
+    minimum: 1,
+    default: 1,
+  })
+  @ApiQuery({
+    name: 'limit',
+    type: 'integer',
+    required: false,
+    minimum: 1,
+    maximum: 50,
+    default: 20,
+  })
   listPublished(
     @Query('city') city?: string,
     @Query('page') page?: string,
@@ -53,6 +74,7 @@ export class PropertiesController {
   @Get('properties/:id')
   @ApiOperation({ summary: 'Get published property details' })
   @ApiOkResponse({ description: 'Property details returned' })
+  @ApiNotFoundResponse({ description: 'Published property not found' })
   getPublishedById(
     @Param('id') id: string,
   ) {
@@ -65,6 +87,9 @@ export class PropertiesController {
   @ApiBearerAuth('bearer')
   @ApiOperation({ summary: 'Create a property as its host' })
   @ApiCreatedResponse({ description: 'Property created as a draft' })
+  @ApiBadRequestResponse({ description: 'Property payload is invalid' })
+  @ApiUnauthorizedResponse({ description: 'Authentication is required' })
+  @ApiForbiddenResponse({ description: 'The caller must have the HOST role' })
   createForHost(
     @CurrentUser('userId') hostId: string,
     @Body() dto: CreatePropertyDto,
@@ -76,8 +101,15 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.HOST)
   @ApiBearerAuth('bearer')
-  @ApiOperation({ summary: 'Update a property owned by the current host' })
+  @ApiOperation({
+    summary: 'Update a property owned by the current host',
+    description: 'Requires an authenticated user with the HOST role.',
+  })
   @ApiOkResponse({ description: 'Property updated' })
+  @ApiBadRequestResponse({ description: 'Property payload is invalid' })
+  @ApiUnauthorizedResponse({ description: 'Authentication is required' })
+  @ApiForbiddenResponse({ description: 'The caller must have the HOST role' })
+  @ApiNotFoundResponse({ description: 'Property not found or not owned' })
   updateForHost(
     @CurrentUser('userId') hostId: string,
     @Param('id') propertyId: string,

@@ -7,6 +7,7 @@ import {
 
 export class AvailabilityQueryDto {
   @ApiProperty({
+    format: 'date',
     example: '2027-06-01',
     description: 'Start date (inclusive), format YYYY-MM-DD',
   })
@@ -16,6 +17,7 @@ export class AvailabilityQueryDto {
   startDate!: string;
 
   @ApiProperty({
+    format: 'date',
     example: '2027-06-30',
     description: 'End date (exclusive), format YYYY-MM-DD',
   })

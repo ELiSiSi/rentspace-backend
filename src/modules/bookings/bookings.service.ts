@@ -18,6 +18,10 @@ import { PrismaService } from '../../database/prisma.service';
 import { CreateQuoteDto } from './dto/create-quote.dto';
 import { CreateHoldDto } from './dto/create-hold.dto';
 import { ConfirmMockPaymentDto } from './dto/confirm-mock-payment.dto';
+import {
+  AdminBookingQueryDto,
+  BookingListQueryDto,
+} from './dto/booking-list-query.dto';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const QUOTE_TTL_MS = 15 * 60 * 1000;
@@ -685,6 +689,79 @@ export class BookingsService {
           },
         });
 
+        if (dto.outcome === 'FAILED') {
+          const failedAt = new Date();
+          const failedBooking = await tx.booking.updateMany({
+            where: {
+              id: booking.id,
+              guestId: userId,
+              status: BookingStatus.PENDING_HOLD,
+              holdExpiresAt: { gt: failedAt },
+            },
+            data: {
+              status: BookingStatus.PAYMENT_FAILED,
+              holdExpiresAt: null,
+            },
+          });
+
+          if (failedBooking.count !== 1) {
+            throw new ConflictException(
+              'Booking state changed before payment failure was recorded',
+            );
+          }
+
+          await tx.paymentAttempt.update({
+            where: { id: attempt.id },
+            data: {
+              status: PaymentAttemptStatus.FAILED,
+              result: {
+                provider: 'mock',
+                outcome: 'FAILED',
+                reason: 'MOCK_PAYMENT_DECLINED',
+              },
+            },
+          });
+
+          const response = {
+            bookingId: booking.id,
+            status: BookingStatus.PAYMENT_FAILED,
+            paymentAttemptId: attempt.id,
+            paymentStatus: PaymentAttemptStatus.FAILED,
+            totalPriceMinor: booking.totalPriceMinor.toString(),
+            currency: booking.currency,
+            failedAt: failedAt.toISOString(),
+          };
+
+          await tx.auditEvent.create({
+            data: {
+              actorId: userId,
+              action: 'MOCK_PAYMENT_FAILED',
+              entityType: 'BOOKING',
+              entityId: booking.id,
+              metadata: {
+                paymentAttemptId: attempt.id,
+                amountMinor: booking.totalPriceMinor.toString(),
+                currency: booking.currency,
+              },
+            },
+          });
+
+          await tx.idempotencyRecord.update({
+            where: {
+              userId_operation_key: { userId, operation, key },
+            },
+            data: {
+              responseStatus: 200,
+              responseBody: response as Prisma.InputJsonValue,
+            },
+          });
+
+          return {
+            expired: false as const,
+            response,
+          };
+        }
+
         // Evaluate hold expiry again immediately before confirmation.
         const confirmAt = new Date();
 
@@ -842,13 +919,21 @@ export class BookingsService {
     }
   }
 
-  async listMine(userId: string) {
+  async listMine(
+    userId: string,
+    query: BookingListQueryDto = {},
+  ) {
+    const limit = query.limit ?? 50;
     const bookings = await this.prisma.booking.findMany({
       where: { guestId: userId },
       orderBy: [
         { createdAt: 'desc' },
         { id: 'desc' },
       ],
+      take: limit + 1,
+      ...(query.cursor
+        ? { cursor: { id: query.cursor }, skip: 1 }
+        : {}),
       include: {
         unit: {
           select: {
@@ -877,9 +962,11 @@ export class BookingsService {
         },
       },
     });
+    const hasMore = bookings.length > limit;
+    const page = hasMore ? bookings.slice(0, limit) : bookings;
 
     return {
-      items: bookings.map((booking) => {
+      items: page.map((booking) => {
         const payment = booking.paymentAttempts[0];
 
         return {
@@ -913,6 +1000,71 @@ export class BookingsService {
             : null,
         };
       }),
+      nextCursor: hasMore ? page.at(-1)?.id ?? null : null,
+    };
+  }
+
+  async listForAdmin(query: AdminBookingQueryDto = {}) {
+    const limit = query.limit ?? 50;
+    const bookings = await this.prisma.booking.findMany({
+      where: query.status ? { status: query.status } : undefined,
+      orderBy: [
+        { createdAt: 'desc' },
+        { id: 'desc' },
+      ],
+      take: limit + 1,
+      ...(query.cursor
+        ? { cursor: { id: query.cursor }, skip: 1 }
+        : {}),
+      include: {
+        guest: {
+          select: {
+            id: true,
+            email: true,
+            fullName: true,
+          },
+        },
+        unit: {
+          select: {
+            id: true,
+            name: true,
+            property: {
+              select: {
+                id: true,
+                title: true,
+                city: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const hasMore = bookings.length > limit;
+    const page = hasMore ? bookings.slice(0, limit) : bookings;
+
+    return {
+      items: page.map((booking) => ({
+        id: booking.id,
+        guest: booking.guest,
+        unitId: booking.unitId,
+        unit: booking.unit,
+        checkIn: this.formatDate(booking.checkIn),
+        checkOut: this.formatDate(booking.checkOut),
+        guestCount: booking.guestCount,
+        status: booking.status,
+        holdExpiresAt: booking.holdExpiresAt?.toISOString() ?? null,
+        nightlyTotalMinor: booking.nightlyTotalMinor.toString(),
+        cleaningFeeMinor: booking.cleaningFeeMinor.toString(),
+        serviceFeeMinor: booking.serviceFeeMinor.toString(),
+        totalPriceMinor: booking.totalPriceMinor.toString(),
+        currency: booking.currency,
+        confirmedAt: booking.confirmedAt?.toISOString() ?? null,
+        cancelledAt: booking.cancelledAt?.toISOString() ?? null,
+        createdAt: booking.createdAt.toISOString(),
+        updatedAt: booking.updatedAt.toISOString(),
+      })),
+      nextCursor: hasMore ? page.at(-1)?.id ?? null : null,
     };
   }
 

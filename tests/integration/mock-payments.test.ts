@@ -37,6 +37,7 @@ describe('Mock payments integration', () => {
   let otherGuestId: string;
   let otherGuestToken: string;
   let hostId: string;
+  let hostToken: string;
   let unitId: string;
   let propertyId: string;
 
@@ -159,6 +160,7 @@ describe('Mock payments integration', () => {
 
     const host = await createUser(UserRole.HOST);
     hostId = host.user.id;
+    hostToken = host.token;
 
     const property = await prisma.property.create({
       data: {
@@ -269,6 +271,77 @@ describe('Mock payments integration', () => {
     expect(attempts[0].status).toBe(PaymentAttemptStatus.SUCCEEDED);
   });
 
+  it('records mock payment failure, releases inventory and replays idempotently', async () => {
+    const booking = await createBooking({ offset: 15 });
+    const key = `payment-failure-${randomUUID()}`;
+    const request = () =>
+      app.getHttpAdapter().getInstance().inject({
+        method: 'POST',
+        url: '/payments/mock/confirm',
+        headers: {
+          authorization: `Bearer ${guestToken}`,
+          'idempotency-key': key,
+        },
+        payload: {
+          bookingId: booking.id,
+          outcome: 'FAILED',
+        },
+      });
+
+    const first = await request();
+    const replay = await request();
+
+    expect(first.statusCode).toBe(200);
+    expect(first.json().status).toBe(BookingStatus.PAYMENT_FAILED);
+    expect(first.json().paymentStatus).toBe(PaymentAttemptStatus.FAILED);
+    expect(replay.json()).toEqual(first.json());
+
+    const saved = await prisma.booking.findUniqueOrThrow({
+      where: { id: booking.id },
+    });
+    expect(saved.status).toBe(BookingStatus.PAYMENT_FAILED);
+    expect(saved.holdExpiresAt).toBeNull();
+
+    const attempts = await prisma.paymentAttempt.findMany({
+      where: { bookingId: booking.id },
+    });
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0].status).toBe(PaymentAttemptStatus.FAILED);
+
+    const changedPayload = await app.getHttpAdapter()
+      .getInstance()
+      .inject({
+        method: 'POST',
+        url: '/payments/mock/confirm',
+        headers: {
+          authorization: `Bearer ${guestToken}`,
+          'idempotency-key': key,
+        },
+        payload: {
+          bookingId: booking.id,
+          outcome: 'SUCCEEDED',
+        },
+      });
+    expect(changedPayload.statusCode).toBe(409);
+
+    const replacement = await prisma.booking.create({
+      data: {
+        guestId,
+        unitId,
+        checkIn: booking.checkIn,
+        checkOut: booking.checkOut,
+        guestCount: booking.guestCount,
+        status: BookingStatus.CONFIRMED,
+        nightlyTotalMinor: booking.nightlyTotalMinor,
+        cleaningFeeMinor: booking.cleaningFeeMinor,
+        serviceFeeMinor: booking.serviceFeeMinor,
+        totalPriceMinor: booking.totalPriceMinor,
+        currency: booking.currency,
+      },
+    });
+    bookingIds.push(replacement.id);
+  });
+
   it('expires an overdue hold and rejects payment with 409', async () => {
     const booking = await createBooking({
       offset: 20,
@@ -354,6 +427,22 @@ describe('Mock payments integration', () => {
     });
 
     expect(attempts).toBe(0);
+  });
+
+  it('rejects non-Guest roles from the mock payment flow', async () => {
+    const booking = await createBooking({ offset: 65 });
+    const response = await confirmRequest(
+      booking.id,
+      `payment-host-role-${randomUUID()}`,
+      hostToken,
+    );
+
+    expect(response.statusCode).toBe(403);
+
+    const saved = await prisma.booking.findUniqueOrThrow({
+      where: { id: booking.id },
+    });
+    expect(saved.status).toBe(BookingStatus.PENDING_HOLD);
   });
 
   it('returns 404 for a booking that does not exist', async () => {

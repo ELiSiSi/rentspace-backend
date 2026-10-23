@@ -10,6 +10,8 @@ import {
 
 export class CreateBlockDto {
   @ApiProperty({
+    format: 'date',
+    pattern: '^\\d{4}-\\d{2}-\\d{2}$',
     example: '2027-06-01',
     description: 'Block start date (inclusive), format YYYY-MM-DD',
   })
@@ -19,6 +21,8 @@ export class CreateBlockDto {
   startDate!: string;
 
   @ApiProperty({
+    format: 'date',
+    pattern: '^\\d{4}-\\d{2}-\\d{2}$',
     example: '2027-06-05',
     description: 'Block end date (exclusive), format YYYY-MM-DD',
   })

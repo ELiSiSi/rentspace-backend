@@ -70,14 +70,39 @@ docker compose up --build
 
 Swagger UI:
 
-[http://localhost:3000/docs](http://localhost:3000/docs)
+[Swagger UI](http://localhost:3000/docs)
 
 OpenAPI specification files:
 
 - `docs/openapi.json` — exported from the running Swagger specification.
 - `docs/openapi.yaml` — manually maintained API specification.
 
-The JSON and YAML specifications were checked for matching paths and HTTP methods.
+The JSON and YAML specifications document the same API paths and HTTP methods.
+
+## Host Inventory and Booking Access
+
+- Hosts can create and update units only under properties they own.
+- Hosts can create or replace nightly prices using integer minor currency
+  amounts; a request can contain at most 365 dates.
+- Property create/update accepts optional `imageUrls` and `amenitySlugs`.
+  Amenity slugs must exist in the seeded amenity catalog.
+- Quote, hold, payment, guest booking-list, and cancellation routes require the
+  GUEST role. Hosts cannot perform Guest booking operations.
+- Administrators can inspect bookings through `GET /admin/bookings`, with an
+  optional status filter.
+- `GET /bookings/me` and `GET /admin/bookings` are cursor-paginated:
+
+  ```text
+  GET /bookings/me?limit=50
+  GET /bookings/me?limit=50&cursor=<nextCursor>
+  ```
+
+  The default page size is 50 and the maximum is 100. Responses include
+  `nextCursor`, which is `null` when there are no further results.
+- `POST /payments/mock/confirm` accepts `outcome: "SUCCEEDED"` or
+  `outcome: "FAILED"`; omitting outcome uses the successful mock result.
+  A failed attempt is recorded atomically, transitions the booking to
+  `PAYMENT_FAILED`, and releases its inventory.
 
 ## Health Endpoints
 
@@ -163,9 +188,11 @@ The successful reduced-load test used up to 10 virtual users for approximately 5
 
 These measurements describe one recorded local test and do not guarantee production performance.
 
-### Memory Profiling: 100,000 Bookings
+### Paginated Booking Retrieval: 100,000 Bookings
 
-The optional `/bookings/me` probe was executed against 100,000 confirmed bookings while Docker container memory was sampled.
+The booking list was traversed sequentially using `limit=100` and each
+`nextCursor` until all 100,000 seeded bookings had been read (1,000 pages).
+Docker application-container memory was sampled during the traversal.
 
 Generate a short-lived local test token:
 
@@ -173,53 +200,40 @@ Generate a short-lived local test token:
 $env:AUTH_TOKEN = (pnpm exec tsx ./scripts/generate-load-test-token.ts).Trim()
 ```
 
-Run the load test with the token available:
-
-```powershell
-$env:BASE_URL = "http://[::1]:3000"
-
-& "C:\Program Files\k6\k6.exe" run `
-  --summary-export .\profiling\booking-summary-memory.json `
-  --out json=.\profiling\booking-raw-memory.json `
-  .\load-tests\booking.js
-```
-
-Recorded results:
+Measured results:
 
 | Metric | Measured Result |
 |---|---:|
-| Booking-list latency | 7.44 seconds |
-| Response size | 60,025,011 bytes (approximately 60.0 MB) |
-| Peak sampled application-container memory | 941.2 MiB |
-| Peak sampled PostgreSQL-container memory | 129.7 MiB |
-| Peak sampled Redis-container memory | 8.852 MiB |
-| HTTP request failures | 0.00% |
-| API errors | 0 |
-| Property search P95 during the run | 34.18 ms |
-| Unit availability P95 during the run | 13.23 ms |
+| Bookings returned | 100,000 |
+| Pages / page size | 1,000 / 100 |
+| Total sequential traversal time | 19.27 seconds |
+| Page latency P50 / P95 / maximum | 16.79 / 22.03 / 68.63 ms |
+| Total response payload across all pages | 60,066,987 bytes (~60.07 MB) |
+| Average / largest page payload | 60,067 / 60,069 bytes |
+| Application-container memory samples | 18 |
+| Application-container sampled baseline / peak | 133.7 / 292.6 MiB |
 
-Docker reported a 7.6 GiB memory basis in these readings. The memory figures are the highest observed Docker stats samples, not an instrumented Node.js heap profile. The sampler recorded 32 samples per container in this run.
+The previous unpaginated baseline took 7.44 seconds and returned approximately
+60 MB in one response, with 941.2 MiB as the peak sampled application-container
+memory. The paginated traversal transfers a similar aggregate payload but
+limits each response to at most 100 bookings. Memory is sampled Docker
+container memory, not an instrumented Node.js heap profile.
 
-**Performance finding:** Returning 100,000 bookings in a single response takes 7.44 seconds and transfers approximately 60 MB. Pagination and response-size limits should be evaluated before production use. This endpoint has not yet been optimized for such a large response.
-
-See `profiling/README.md` for the recorded results and `profiling/booking-memory-samples.csv` for the memory samples.
+See `profiling/README.md` for the recorded results. The existing
+`profiling/booking-memory-samples.csv` contains historical samples from the
+unpaginated baseline, not the paginated traversal above.
 
 ## Verification Results
 
-The following local verification commands completed successfully:
+Latest verification in this workspace:
 
-```powershell
-pnpm test
-pnpm typecheck
-pnpm build
-```
-
-The automated test suite reported 64 passing tests across 10 test files.
-
-These results reflect the local assessment environment and should be rerun after relevant code changes.
+- `pnpm build`: passed (`nest build`).
+- `pnpm typecheck`: passed (`tsc --noEmit`).
+- `pnpm test`: passed, 77 tests across 12 files.
+- `docker compose up --build -d`: passed; `/health/ready` returned HTTP 200 with PostgreSQL and Redis reported healthy.
 
 ## Repository
 
 GitHub:
 
-[https://github.com/ELiSiSi/rehletna-stay-backend](https://github.com/ELiSiSi/rehletna-stay-backend)
+[GitHub repository](https://github.com/ELiSiSi/rehletna-stay-backend)

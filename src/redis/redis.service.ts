@@ -1,5 +1,6 @@
 ﻿import {
   Injectable,
+  Logger,
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
@@ -8,6 +9,7 @@ import Redis from 'ioredis';
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(RedisService.name);
   private readonly client: Redis;
 
   constructor(private readonly config: ConfigService) {
@@ -16,12 +18,31 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       {
         lazyConnect: true,
         maxRetriesPerRequest: 1,
+        connectTimeout: 1000,
+        retryStrategy: (attempt) => Math.min(attempt * 500, 5000),
       },
     );
+
+    this.client.on('ready', () => {
+      this.logger.log('Redis connection is ready.');
+    });
+    this.client.on('end', () => {
+      this.logger.warn('Redis connection ended.');
+    });
+    this.client.on('error', (error: Error) => {
+      this.logger.warn(`Redis connection error: ${error.message}`);
+    });
   }
 
   async onModuleInit(): Promise<void> {
-    await this.client.connect();
+    try {
+      await this.client.connect();
+    } catch (error) {
+      this.logger.warn(
+        'Redis is unavailable during startup; cache operations will use the database fallback.',
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
   }
 
   async onModuleDestroy(): Promise<void> {

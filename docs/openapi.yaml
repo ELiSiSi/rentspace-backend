@@ -2,7 +2,11 @@ openapi: 3.0.0
 info:
   title: Rehletna Stay Backend API
   version: 1.0.0
-  description: Property discovery and booking API.
+  description: >-
+    Property discovery and booking API. Runtime role requirements: Guests can
+    manage their own quotes, bookings, and payments; Hosts can manage their
+    owned properties and units; Admins can moderate properties and review all
+    bookings.
 
 servers:
   - url: http://localhost:3000
@@ -13,6 +17,7 @@ tags:
   - name: Properties
   - name: Quotes
   - name: Bookings
+  - name: Admin Bookings
   - name: Payments
   - name: Units
   - name: Health
@@ -27,21 +32,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [email, password, fullName]
-              properties:
-                email:
-                  type: string
-                  format: email
-                  maxLength: 320
-                password:
-                  type: string
-                  minLength: 12
-                  maxLength: 72
-                fullName:
-                  type: string
-                  minLength: 2
-                  maxLength: 120
+              $ref: '#/components/schemas/RegisterDto'
       responses:
         '201':
           description: Account created
@@ -59,15 +50,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [email, password]
-              properties:
-                email:
-                  type: string
-                  format: email
-                password:
-                  type: string
-                  maxLength: 72
+              $ref: '#/components/schemas/LoginDto'
       responses:
         '200':
           description: Authentication successful
@@ -80,8 +63,9 @@ paths:
     get:
       tags: [Users]
       summary: Get the current user's profile
+      description: Requires an authenticated user; any role may access their own profile.
       security:
-        - bearerAuth: []
+        - bearer: []
       responses:
         '200':
           description: User profile
@@ -95,15 +79,19 @@ paths:
       parameters:
         - name: city
           in: query
+          required: false
           schema:
             type: string
         - name: page
           in: query
+          required: false
           schema:
             type: integer
+            minimum: 1
             default: 1
         - name: limit
           in: query
+          required: false
           schema:
             type: integer
             minimum: 1
@@ -129,17 +117,20 @@ paths:
     post:
       tags: [Properties]
       summary: Create a property as a host
+      description: Requires an authenticated user with the HOST role.
       security:
-        - bearerAuth: []
+        - bearer: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PropertyInput'
+              $ref: '#/components/schemas/CreatePropertyDto'
       responses:
         '201':
           description: Property created as DRAFT
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -149,8 +140,9 @@ paths:
     patch:
       tags: [Properties]
       summary: Update an owned property
+      description: Requires an authenticated HOST who owns the property.
       security:
-        - bearerAuth: []
+        - bearer: []
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       requestBody:
@@ -158,10 +150,12 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PropertyUpdate'
+              $ref: '#/components/schemas/UpdatePropertyDto'
       responses:
         '200':
           description: Property updated
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -173,8 +167,9 @@ paths:
     patch:
       tags: [Properties]
       summary: Publish or suspend a property
+      description: Requires an authenticated user with the ADMIN role.
       security:
-        - bearerAuth: []
+        - bearer: []
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       requestBody:
@@ -182,15 +177,12 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [status]
-              properties:
-                status:
-                  type: string
-                  enum: [PUBLISHED, SUSPENDED]
+              $ref: '#/components/schemas/UpdatePropertyStatusDto'
       responses:
         '200':
           description: Property status updated
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -202,28 +194,17 @@ paths:
     post:
       tags: [Quotes]
       summary: Create a server-calculated price quote
-      description: Quotes expire after 15 minutes and do not reserve inventory.
+      description: >-
+        Requires the GUEST role. Quotes expire after 15 minutes and do not
+        reserve inventory.
       security:
-        - bearerAuth: []
+        - bearer: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [unitId, checkIn, checkOut, guestCount]
-              properties:
-                unitId:
-                  type: string
-                checkIn:
-                  type: string
-                  format: date
-                checkOut:
-                  type: string
-                  format: date
-                guestCount:
-                  type: integer
-                  minimum: 1
+              $ref: '#/components/schemas/CreateQuoteDto'
       responses:
         '201':
           description: Quote created
@@ -231,6 +212,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -240,8 +223,9 @@ paths:
     post:
       tags: [Bookings]
       summary: Create a five-minute booking hold
+      description: Requires an authenticated user with the GUEST role.
       security:
-        - bearerAuth: []
+        - bearer: []
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -249,12 +233,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [quoteId]
-              properties:
-                quoteId:
-                  type: string
-                  maxLength: 128
+              $ref: '#/components/schemas/CreateHoldDto'
       responses:
         '201':
           description: Booking hold created
@@ -262,6 +241,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -271,20 +252,69 @@ paths:
     get:
       tags: [Bookings]
       summary: List the current user's bookings
+      description: Requires an authenticated user with the GUEST role.
       security:
-        - bearerAuth: []
+        - bearer: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            maxLength: 128
       responses:
         '200':
-          description: User bookings, newest first
+          description: A page of the user's bookings with nextCursor
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/bookings:
+    get:
+      tags: [Admin Bookings]
+      summary: List bookings for administrative review
+      description: Requires an authenticated user with the ADMIN role.
+      security:
+        - bearer: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            maxLength: 128
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/BookingStatus'
+      responses:
+        '200':
+          description: A page of bookings with guest and unit details
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /bookings/{id}/cancel:
     post:
       tags: [Bookings]
       summary: Cancel a booking owned by the current user
+      description: Requires an authenticated GUEST who owns the booking.
       security:
-        - bearerAuth: []
+        - bearer: []
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:
@@ -292,6 +322,8 @@ paths:
           description: Cancellation result
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -301,8 +333,9 @@ paths:
     post:
       tags: [Payments]
       summary: Confirm payment using the mock provider
+      description: Requires an authenticated user with the GUEST role.
       security:
-        - bearerAuth: []
+        - bearer: []
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -310,28 +343,59 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [bookingId]
-              properties:
-                bookingId:
-                  type: string
-                  maxLength: 128
+              $ref: '#/components/schemas/ConfirmMockPaymentDto'
       responses:
         '200':
           description: Payment processed
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
           description: Hold expired or request conflicts with existing state
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
-  /host/units/{id}/blocks:
+  /host/properties/{propertyId}/units:
     post:
       tags: [Units]
-      summary: Block dates for an owned unit
+      summary: Create a unit for a property owned by the host
+      description: Requires an authenticated HOST who owns the property.
       security:
-        - bearerAuth: []
+        - bearer: []
+      parameters:
+        - name: propertyId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUnitDto'
+      responses:
+        '201':
+          description: Unit created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /host/units/{id}:
+    patch:
+      tags: [Units]
+      summary: Update a unit owned by the host
+      description: Requires an authenticated HOST who owns the unit.
+      security:
+        - bearer: []
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       requestBody:
@@ -339,21 +403,66 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [startDate, endDate]
-              properties:
-                startDate:
-                  type: string
-                  format: date
-                endDate:
-                  type: string
-                  format: date
-                reason:
-                  type: string
-                  maxLength: 255
+              $ref: '#/components/schemas/UpdateUnitDto'
+      responses:
+        '200':
+          description: Unit updated
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /host/units/{id}/nightly-prices:
+    put:
+      tags: [Units]
+      summary: Create or update nightly prices for a unit owned by the host
+      description: Requires an authenticated HOST who owns the unit.
+      security:
+        - bearer: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertNightlyPricesDto'
+      responses:
+        '200':
+          description: Number of nightly price rows upserted
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /host/units/{id}/blocks:
+    post:
+      tags: [Units]
+      summary: Block dates for an owned unit
+      description: Requires an authenticated HOST who owns the unit.
+      security:
+        - bearer: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBlockDto'
       responses:
         '201':
           description: Availability block created
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -410,7 +519,7 @@ paths:
 
 components:
   securitySchemes:
-    bearerAuth:
+    bearer:
       type: http
       scheme: bearer
       bearerFormat: JWT
@@ -443,7 +552,39 @@ components:
       description: Resource not found or not accessible to the caller
 
   schemas:
-    PropertyInput:
+    RegisterDto:
+      type: object
+      required: [email, password, fullName]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 320
+        password:
+          type: string
+          minLength: 12
+          maxLength: 72
+          writeOnly: true
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 120
+
+    LoginDto:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 320
+        password:
+          type: string
+          minLength: 1
+          maxLength: 72
+          writeOnly: true
+
+    CreatePropertyDto:
       type: object
       required: [title, city, address]
       properties:
@@ -459,10 +600,22 @@ components:
         address:
           type: string
           maxLength: 300
+        imageUrls:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            format: uri
+        amenitySlugs:
+          type: array
+          maxItems: 30
+          uniqueItems: true
+          items:
+            type: string
+            pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'
 
-    PropertyUpdate:
+    UpdatePropertyDto:
       type: object
-      minProperties: 1
       properties:
         title:
           type: string
@@ -476,3 +629,144 @@ components:
         address:
           type: string
           maxLength: 300
+        imageUrls:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            format: uri
+        amenitySlugs:
+          type: array
+          maxItems: 30
+          uniqueItems: true
+          items:
+            type: string
+            pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+
+    CreateQuoteDto:
+      type: object
+      required: [unitId, checkIn, checkOut, guestCount]
+      properties:
+        unitId:
+          type: string
+          pattern: '\S'
+        checkIn:
+          type: string
+          format: date
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        checkOut:
+          type: string
+          format: date
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        guestCount:
+          type: integer
+          minimum: 1
+
+    CreateHoldDto:
+      type: object
+      required: [quoteId]
+      properties:
+        quoteId:
+          type: string
+          maxLength: 128
+
+    ConfirmMockPaymentDto:
+      type: object
+      required: [bookingId]
+      properties:
+        bookingId:
+          type: string
+          maxLength: 128
+        outcome:
+          type: string
+          enum: [SUCCEEDED, FAILED]
+          default: SUCCEEDED
+
+    UpdatePropertyStatusDto:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [PUBLISHED, SUSPENDED]
+
+    CreateUnitDto:
+      type: object
+      required: [name, maxGuests, currency, cleaningFeeMinor]
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        maxGuests:
+          type: integer
+          minimum: 1
+          maximum: 50
+        currency:
+          type: string
+          enum: [EGP, USD, EUR, GBP]
+        cleaningFeeMinor:
+          type: string
+          pattern: '^(0|[1-9]\d{0,17})$'
+
+    UpdateUnitDto:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        maxGuests:
+          type: integer
+          minimum: 1
+          maximum: 50
+        currency:
+          type: string
+          enum: [EGP, USD, EUR, GBP]
+        cleaningFeeMinor:
+          type: string
+          pattern: '^(0|[1-9]\d{0,17})$'
+
+    UpsertNightlyPricesDto:
+      type: object
+      required: [prices]
+      properties:
+        prices:
+          type: array
+          minItems: 1
+          maxItems: 365
+          items:
+            type: object
+            required: [date, priceMinor]
+            properties:
+              date:
+                type: string
+                format: date
+                pattern: '^\d{4}-\d{2}-\d{2}$'
+              priceMinor:
+                type: string
+                pattern: '^(0|[1-9]\d{0,17})$'
+
+    CreateBlockDto:
+      type: object
+      required: [startDate, endDate]
+      properties:
+        startDate:
+          type: string
+          format: date
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        endDate:
+          type: string
+          format: date
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        reason:
+          type: string
+          maxLength: 255
+
+    BookingStatus:
+      type: string
+      enum:
+        - PENDING_HOLD
+        - AWAITING_PAYMENT
+        - CONFIRMED
+        - EXPIRED
+        - PAYMENT_FAILED
+        - CANCELLED

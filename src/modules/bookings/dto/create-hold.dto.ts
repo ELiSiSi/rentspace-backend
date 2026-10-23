@@ -9,6 +9,7 @@ export class CreateHoldDto {
   @ApiProperty({
     description: 'ID of the server-generated quote to reserve',
     example: 'clx1234567890quote',
+    maxLength: 128,
   })
   @IsString()
   @IsNotEmpty()

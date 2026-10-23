@@ -36,6 +36,8 @@ describe('Bookings listing and cancellation integration', () => {
   let otherGuestId: string;
   let otherGuestToken: string;
   let hostId: string;
+  let hostToken: string;
+  let adminToken: string;
   let unitId: string;
   let propertyId: string;
 
@@ -148,6 +150,10 @@ describe('Bookings listing and cancellation integration', () => {
 
     const host = await createUser(UserRole.HOST);
     hostId = host.user.id;
+    hostToken = host.token;
+
+    const admin = await createUser(UserRole.ADMIN);
+    adminToken = admin.token;
 
     const property = await prisma.property.create({
       data: {
@@ -277,6 +283,78 @@ describe('Bookings listing and cancellation integration', () => {
         }),
       ).not.toBeNull();
     }
+  });
+
+  it('paginates a guest booking list without duplicates', async () => {
+    const created = [
+      await createBooking({ offset: 70 }),
+      await createBooking({ offset: 80 }),
+      await createBooking({ offset: 90 }),
+    ];
+
+    const first = await app.getHttpAdapter().getInstance().inject({
+      method: 'GET',
+      url: '/bookings/me?limit=2',
+      headers: { authorization: `Bearer ${guestToken}` },
+    });
+    expect(first.statusCode).toBe(200);
+    expect(first.json().items).toHaveLength(2);
+    expect(first.json().nextCursor).toBeTruthy();
+
+    const second = await app.getHttpAdapter().getInstance().inject({
+      method: 'GET',
+      url: `/bookings/me?limit=2&cursor=${first.json().nextCursor}`,
+      headers: { authorization: `Bearer ${guestToken}` },
+    });
+    expect(second.statusCode).toBe(200);
+
+    const pageIds = [
+      ...first.json().items.map((booking: { id: string }) => booking.id),
+      ...second.json().items.map((booking: { id: string }) => booking.id),
+    ];
+    expect(pageIds).toContain(created[0].id);
+    expect(pageIds).toContain(created[1].id);
+    expect(pageIds).toContain(created[2].id);
+    expect(new Set(pageIds).size).toBe(pageIds.length);
+  });
+
+  it('allows only Admin to inspect all bookings', async () => {
+    const ownBooking = await createBooking({ offset: 95 });
+
+    const adminResponse = await app.getHttpAdapter()
+      .getInstance()
+      .inject({
+        method: 'GET',
+        url: '/admin/bookings?limit=2&status=CONFIRMED',
+        headers: { authorization: `Bearer ${adminToken}` },
+      });
+
+    expect(adminResponse.statusCode).toBe(200);
+    expect(adminResponse.json().items.length).toBeLessThanOrEqual(2);
+    expect(
+      adminResponse.json().items.some(
+        (booking: { id: string }) => booking.id === ownBooking.id,
+      ),
+    ).toBe(true);
+    expect(adminResponse.json().items[0]).toHaveProperty('guest.email');
+
+    const guestResponse = await app.getHttpAdapter()
+      .getInstance()
+      .inject({
+        method: 'GET',
+        url: '/admin/bookings',
+        headers: { authorization: `Bearer ${guestToken}` },
+      });
+    expect(guestResponse.statusCode).toBe(403);
+
+    const hostResponse = await app.getHttpAdapter()
+      .getInstance()
+      .inject({
+        method: 'GET',
+        url: '/admin/bookings',
+        headers: { authorization: `Bearer ${hostToken}` },
+      });
+    expect(hostResponse.statusCode).toBe(403);
   });
 
   it('cancels a confirmed booking owned by the current guest', async () => {

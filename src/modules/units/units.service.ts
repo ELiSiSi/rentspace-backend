@@ -7,10 +7,14 @@ import {
 import {
   BookingStatus,
   ListingStatus,
+  Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { CreateBlockDto } from './dto/create-block.dto';
 import { AvailabilityQueryDto } from './dto/availability-query.dto';
+import { CreateUnitDto } from './dto/create-unit.dto';
+import { UpdateUnitDto } from './dto/update-unit.dto';
+import { UpsertNightlyPricesDto } from './dto/upsert-nightly-prices.dto';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_RANGE_DAYS = 365;
@@ -18,6 +22,139 @@ const MAX_RANGE_DAYS = 365;
 @Injectable()
 export class UnitsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async createForHost(
+    hostId: string,
+    propertyId: string,
+    dto: CreateUnitDto,
+  ) {
+    const property = await this.prisma.property.findFirst({
+      where: { id: propertyId, hostId },
+      select: { id: true },
+    });
+
+    if (!property) {
+      throw new NotFoundException(
+        'Property not found or not owned by the current host',
+      );
+    }
+
+    const unit = await this.prisma.unit.create({
+      data: {
+        propertyId,
+        name: dto.name,
+        maxGuests: dto.maxGuests,
+        currency: dto.currency,
+        cleaningFeeMinor: BigInt(dto.cleaningFeeMinor),
+      },
+    });
+
+    return {
+      ...unit,
+      cleaningFeeMinor: unit.cleaningFeeMinor.toString(),
+    };
+  }
+
+  async updateForHost(
+    hostId: string,
+    unitId: string,
+    input: UpdateUnitDto,
+  ) {
+    if (Object.keys(input).length === 0) {
+      throw new BadRequestException(
+        'At least one unit field must be provided.',
+      );
+    }
+
+    const existing = await this.prisma.unit.findFirst({
+      where: {
+        id: unitId,
+        property: { hostId },
+      },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(
+        'Unit not found or not owned by the current host',
+      );
+    }
+
+    const data: Prisma.UnitUpdateInput = {};
+
+    if (input.name !== undefined) data.name = input.name;
+    if (input.maxGuests !== undefined) data.maxGuests = input.maxGuests;
+    if (input.currency !== undefined) data.currency = input.currency;
+    if (input.cleaningFeeMinor !== undefined) {
+      data.cleaningFeeMinor = BigInt(input.cleaningFeeMinor);
+    }
+
+    const unit = await this.prisma.unit.update({
+      where: { id: existing.id },
+      data,
+    });
+
+    return {
+      ...unit,
+      cleaningFeeMinor: unit.cleaningFeeMinor.toString(),
+    };
+  }
+
+  async upsertNightlyPricesForHost(
+    hostId: string,
+    unitId: string,
+    dto: UpsertNightlyPricesDto,
+  ) {
+    const dateValues = dto.prices.map(({ date }) => date);
+
+    if (new Set(dateValues).size !== dateValues.length) {
+      throw new BadRequestException(
+        'Each date may appear only once in the price request.',
+      );
+    }
+
+    const parsedPrices = dto.prices.map(({ date, priceMinor }) => ({
+      date: this.parseDate(date, 'date'),
+      priceMinor: BigInt(priceMinor),
+    }));
+
+    await this.prisma.$transaction(async (tx) => {
+      const lockedUnits = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT unit."id"
+        FROM "units" AS unit
+        INNER JOIN "properties" AS property
+          ON property."id" = unit."propertyId"
+        WHERE unit."id" = ${unitId}
+          AND property."hostId" = ${hostId}
+        FOR UPDATE OF unit
+      `;
+
+      if (lockedUnits.length === 0) {
+        throw new NotFoundException(
+          'Unit not found or not owned by the current host',
+        );
+      }
+
+      for (const price of parsedPrices) {
+        await tx.nightlyPrice.upsert({
+          where: {
+            unitId_date: { unitId, date: price.date },
+          },
+          create: {
+            unitId,
+            date: price.date,
+            priceMinor: price.priceMinor,
+          },
+          update: { priceMinor: price.priceMinor },
+        });
+      }
+    });
+
+    return {
+      unitId,
+      upsertedCount: parsedPrices.length,
+    };
+  }
 
   async createBlockForHost(
     hostId: string,

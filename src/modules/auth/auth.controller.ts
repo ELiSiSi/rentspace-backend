@@ -7,10 +7,13 @@
 } from '@nestjs/common';
 
 import {
+  ApiBadRequestResponse,
   ApiCreatedResponse,
+  ApiConflictResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 
 import { AuthService } from './auth.service';
@@ -27,6 +30,8 @@ export class AuthController {
   @Post('register')
   @ApiOperation({ summary: 'Register a new guest account' })
   @ApiCreatedResponse({ description: 'Account created successfully' })
+  @ApiBadRequestResponse({ description: 'Registration payload is invalid' })
+  @ApiConflictResponse({ description: 'Email is already registered' })
   register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
   }
@@ -35,6 +40,8 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Authenticate with email and password' })
   @ApiOkResponse({ description: 'Authentication successful' })
+  @ApiBadRequestResponse({ description: 'Login payload is invalid' })
+  @ApiUnauthorizedResponse({ description: 'Email or password is incorrect' })
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
   }

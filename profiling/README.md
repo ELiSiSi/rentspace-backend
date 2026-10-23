@@ -64,26 +64,85 @@ $env:BASE_URL = "http://[::1]:3000"
 
 This records the observed workaround; the underlying cause of the IPv4 forwarding behavior has not been independently confirmed.
 
-## Memory Profiling Status
+## Paginated Booking Retrieval: 100,000 Bookings
 
-The optional `/bookings/me` probe was successfully run against the seeded dataset of 100,000 confirmed bookings while Docker container memory was sampled.
+The seeded dataset contained 100,000 confirmed bookings for the load-test guest.
+The API was traversed sequentially with `limit=100`, following `nextCursor`
+until the final page (1,000 requests). Docker application-container memory was
+sampled approximately once per second during the traversal.
 
 | Measurement | Observed result |
 |---|---:|
-| Booking-list latency | 7.44 seconds |
-| Response size | 60,025,011 bytes (~60.0 MB) |
-| Application-container peak sampled memory | 941.2 MiB (12.09%) |
-| PostgreSQL-container peak sampled memory | 129.7 MiB (1.67%) |
-| Redis-container peak sampled memory | 8.852 MiB (0.11%) |
-| Total HTTP requests in the k6 run | 879 |
-| HTTP failures / API errors | 0% / 0% |
-| Property-search latency, P95 | 34.18 ms |
-| Unit-availability latency, P95 | 13.23 ms |
-| Checks passed | 100% |
+| Bookings returned / pages | 100,000 / 1,000 |
+| Page size | 100 |
+| Total traversal time | 19.27 seconds |
+| Page latency P50 / P95 / maximum | 16.79 / 22.03 / 68.63 ms |
+| Aggregate response payload | 60,066,987 bytes (~60.07 MB) |
+| Average / largest page payload | 60,067 / 60,069 bytes |
+| Application-container memory samples | 18 |
+| Application-container sampled baseline / peak | 133.7 / 292.6 MiB |
 
-Docker reported a 7.6 GiB memory limit/basis in these readings. The memory values above are the highest observed samples, not a continuous, instrumented Node.js heap profile. The sampler recorded 32 samples per container in this run.
+The earlier unpaginated run returned all 100,000 bookings in one response in
+7.44 seconds (60,025,011 bytes) and observed a 941.2 MiB peak application
+container memory sample. The new run sends a similar aggregate payload across
+1,000 bounded responses; its elapsed time includes sequential HTTP round trips.
+Memory values are periodic Docker container samples, not an instrumented
+Node.js heap profile, and this sequential run is not a concurrent-load test.
 
-**Performance finding:** returning 100,000 bookings in one response takes 7.44 seconds and transfers approximately 60 MB. Pagination and response-size limits should be evaluated. Do not treat this result alone as proof that the endpoint is production-ready.
+`booking-memory-samples.csv` and `booking-summary-memory.json` are artifacts
+from the earlier unpaginated baseline; they are retained as historical data
+and do not contain the new paginated run's individual samples.
+
+### Reproducing the paginated traversal
+
+With the 100,000-booking dataset and the application running, generate a
+short-lived token in one PowerShell session:
+
+```powershell
+$env:AUTH_TOKEN = (pnpm exec tsx ./scripts/generate-load-test-token.ts).Trim()
+$env:BASE_URL = "http://[::1]:3000"
+```
+
+In another PowerShell session, follow each returned cursor until all records
+have been read:
+
+```powershell
+$cursor = $null
+$total = 0
+$pages = 0
+$watch = [System.Diagnostics.Stopwatch]::StartNew()
+
+do {
+  $uri = "$env:BASE_URL/bookings/me?limit=100"
+  if ($cursor) {
+    $uri += "&cursor=$([uri]::EscapeDataString($cursor))"
+  }
+
+  $page = Invoke-RestMethod -Uri $uri -Headers @{
+    Authorization = "Bearer $env:AUTH_TOKEN"
+  }
+  $total += $page.items.Count
+  $pages++
+  $cursor = $page.nextCursor
+} while ($cursor)
+
+$watch.Stop()
+[pscustomobject]@{
+  Bookings = $total
+  Pages = $pages
+  ElapsedSeconds = [math]::Round($watch.Elapsed.TotalSeconds, 2)
+}
+```
+
+The recorded latency percentiles and payload sizes were measured by a
+sequential HTTP client following the same pagination flow. The memory figures
+were sampled from the application container with `docker stats`; they are not
+a heap profile. Remove the token from the session when finished:
+
+```powershell
+Remove-Item Env:AUTH_TOKEN
+Remove-Item Env:BASE_URL
+```
 ## Result Files
 
 - `booking-summary-low-load.json`: k6 summary from the successful reduced-load run.

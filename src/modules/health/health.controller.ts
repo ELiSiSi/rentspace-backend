@@ -1,5 +1,10 @@
 ﻿import { Controller, Get } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiOkResponse,
+  ApiOperation,
+  ApiServiceUnavailableResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 
 import { HealthService } from './health.service';
 
@@ -18,6 +23,10 @@ export class HealthController {
 
   @Get('ready')
   @ApiOperation({ summary: 'Check database and Redis readiness' })
+  @ApiOkResponse({ description: 'Required dependencies are ready' })
+  @ApiServiceUnavailableResponse({
+    description: 'A required dependency is unavailable',
+  })
   ready() {
     return this.healthService.ready();
   }

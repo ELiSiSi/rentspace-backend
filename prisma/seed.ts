@@ -79,6 +79,69 @@ async function main(): Promise<void> {
     },
   });
 
+  const amenities = await Promise.all([
+    prisma.amenity.upsert({
+      where: { slug: 'wifi' },
+      update: { name: 'Wi-Fi' },
+      create: { slug: 'wifi', name: 'Wi-Fi' },
+    }),
+    prisma.amenity.upsert({
+      where: { slug: 'air-conditioning' },
+      update: { name: 'Air conditioning' },
+      create: { slug: 'air-conditioning', name: 'Air conditioning' },
+    }),
+    prisma.amenity.upsert({
+      where: { slug: 'parking' },
+      update: { name: 'Parking' },
+      create: { slug: 'parking', name: 'Parking' },
+    }),
+  ]);
+
+  await prisma.propertyAmenity.createMany({
+    data: amenities.map((amenity) => ({
+      propertyId: property.id,
+      amenityId: amenity.id,
+    })),
+    skipDuplicates: true,
+  });
+
+  await prisma.propertyImage.upsert({
+    where: { id: 'seed-property-demo-image' },
+    update: {
+      propertyId: property.id,
+      url: 'https://example.test/images/demo-property.jpg',
+      altText: 'Demo property',
+      sortOrder: 0,
+    },
+    create: {
+      id: 'seed-property-demo-image',
+      propertyId: property.id,
+      url: 'https://example.test/images/demo-property.jpg',
+      altText: 'Demo property',
+      sortOrder: 0,
+    },
+  });
+
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  today.setUTCDate(today.getUTCDate() + 1);
+
+  const prices = Array.from({ length: 60 }, (_, index) => {
+    const date = new Date(today);
+    date.setUTCDate(date.getUTCDate() + index);
+
+    return {
+      unitId: 'seed-unit-demo',
+      date,
+      priceMinor: BigInt(100000 + index * 1000),
+    };
+  });
+
+  await prisma.nightlyPrice.createMany({
+    data: prices,
+    skipDuplicates: true,
+  });
+
   console.log('Development seed completed.');
 }
 

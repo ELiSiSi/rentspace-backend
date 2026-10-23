@@ -221,6 +221,129 @@ describe('Units integration', () => {
     expect(body.reason).toBe('Maintenance');
   });
 
+  it('creates and updates units only for the owning host', async () => {
+    const created = await app.getHttpAdapter().getInstance().inject({
+      method: 'POST',
+      url: `/host/properties/${propertyIds[0]}/units`,
+      headers: { authorization: `Bearer ${host1Token}` },
+      payload: {
+        name: 'Additional Unit',
+        maxGuests: 3,
+        currency: 'EGP',
+        cleaningFeeMinor: '12500',
+      },
+    });
+
+    expect(created.statusCode).toBe(201);
+    expect(created.json().cleaningFeeMinor).toBe('12500');
+    unitIds.push(created.json().id);
+
+    const update = await app.getHttpAdapter().getInstance().inject({
+      method: 'PATCH',
+      url: `/host/units/${created.json().id}`,
+      headers: { authorization: `Bearer ${host1Token}` },
+      payload: { maxGuests: 5 },
+    });
+
+    expect(update.statusCode).toBe(200);
+    expect(update.json().maxGuests).toBe(5);
+
+    const otherHostUpdate = await app.getHttpAdapter()
+      .getInstance()
+      .inject({
+        method: 'PATCH',
+        url: `/host/units/${host1UnitId}`,
+        headers: { authorization: `Bearer ${host2Token}` },
+        payload: { maxGuests: 5 },
+      });
+
+    expect(otherHostUpdate.statusCode).toBe(404);
+
+    const otherHostCreate = await app.getHttpAdapter()
+      .getInstance()
+      .inject({
+        method: 'POST',
+        url: `/host/properties/${propertyIds[0]}/units`,
+        headers: { authorization: `Bearer ${host2Token}` },
+        payload: {
+          name: 'Unauthorized Unit',
+          maxGuests: 2,
+          currency: 'EGP',
+          cleaningFeeMinor: '0',
+        },
+      });
+
+    expect(otherHostCreate.statusCode).toBe(404);
+  });
+
+  it('upserts nightly prices for the owning host and rejects invalid requests', async () => {
+    const url = `/host/units/${host1UnitId}/nightly-prices`;
+    const first = await app.getHttpAdapter().getInstance().inject({
+      method: 'PUT',
+      url,
+      headers: { authorization: `Bearer ${host1Token}` },
+      payload: {
+        prices: [
+          { date: '2027-07-01', priceMinor: '10000' },
+          { date: '2027-07-02', priceMinor: '11000' },
+        ],
+      },
+    });
+
+    expect(first.statusCode).toBe(200);
+    expect(first.json().upsertedCount).toBe(2);
+
+    const update = await app.getHttpAdapter().getInstance().inject({
+      method: 'PUT',
+      url,
+      headers: { authorization: `Bearer ${host1Token}` },
+      payload: {
+        prices: [{ date: '2027-07-01', priceMinor: '12000' }],
+      },
+    });
+
+    expect(update.statusCode).toBe(200);
+    expect(
+      await prisma.nightlyPrice.findUniqueOrThrow({
+        where: {
+          unitId_date: {
+            unitId: host1UnitId,
+            date: new Date('2027-07-01T00:00:00.000Z'),
+          },
+        },
+      }),
+    ).toMatchObject({ priceMinor: 12000n });
+
+    const duplicateDate = await app.getHttpAdapter()
+      .getInstance()
+      .inject({
+        method: 'PUT',
+        url,
+        headers: { authorization: `Bearer ${host1Token}` },
+        payload: {
+          prices: [
+            { date: '2027-07-03', priceMinor: '10000' },
+            { date: '2027-07-03', priceMinor: '11000' },
+          ],
+        },
+      });
+
+    expect(duplicateDate.statusCode).toBe(400);
+
+    const otherHost = await app.getHttpAdapter()
+      .getInstance()
+      .inject({
+        method: 'PUT',
+        url,
+        headers: { authorization: `Bearer ${host2Token}` },
+        payload: {
+          prices: [{ date: '2027-07-04', priceMinor: '10000' }],
+        },
+      });
+
+    expect(otherHost.statusCode).toBe(404);
+  });
+
   it('rejects overlapping availability blocks with 409', async () => {
     const response = await app.getHttpAdapter().getInstance().inject({
       method: 'POST',

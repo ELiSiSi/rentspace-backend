@@ -92,16 +92,34 @@ export class PropertiesService {
     hostId: string,
     input: CreatePropertyDto,
   ): Promise<SerializedProperty> {
-    const property = await this.prisma.property.create({
-      data: {
-        hostId,
-        title: input.title,
-        description: input.description,
-        city: input.city,
-        address: input.address,
-        status: ListingStatus.DRAFT,
-      },
-      include: propertyDetailsInclude,
+    const property = await this.prisma.$transaction(async (tx) => {
+      const amenityIds = await this.resolveAmenityIds(
+        tx,
+        input.amenitySlugs ?? [],
+      );
+
+      return tx.property.create({
+        data: {
+          hostId,
+          title: input.title,
+          description: input.description,
+          city: input.city,
+          address: input.address,
+          status: ListingStatus.DRAFT,
+          images: {
+            create: (input.imageUrls ?? []).map((url, sortOrder) => ({
+              url,
+              sortOrder,
+            })),
+          },
+          amenities: {
+            create: amenityIds.map((amenityId) => ({
+              amenity: { connect: { id: amenityId } },
+            })),
+          },
+        },
+        include: propertyDetailsInclude,
+      });
     });
 
     await this.invalidateSearchCache();
@@ -274,10 +292,52 @@ export class PropertiesService {
       data.address = input.address;
     }
 
-    const property = await this.prisma.property.update({
-      where: { id: existing.id },
-      data,
-      include: propertyDetailsInclude,
+    const property = await this.prisma.$transaction(async (tx) => {
+      await tx.property.update({
+        where: { id: existing.id },
+        data,
+      });
+
+      if (input.imageUrls !== undefined) {
+        await tx.propertyImage.deleteMany({
+          where: { propertyId },
+        });
+
+        if (input.imageUrls.length > 0) {
+          await tx.propertyImage.createMany({
+            data: input.imageUrls.map((url, sortOrder) => ({
+              propertyId,
+              url,
+              sortOrder,
+            })),
+          });
+        }
+      }
+
+      if (input.amenitySlugs !== undefined) {
+        const amenityIds = await this.resolveAmenityIds(
+          tx,
+          input.amenitySlugs,
+        );
+
+        await tx.propertyAmenity.deleteMany({
+          where: { propertyId },
+        });
+
+        if (amenityIds.length > 0) {
+          await tx.propertyAmenity.createMany({
+            data: amenityIds.map((amenityId) => ({
+              propertyId,
+              amenityId,
+            })),
+          });
+        }
+      }
+
+      return tx.property.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: propertyDetailsInclude,
+      });
     });
 
     await this.invalidateSearchCache();
@@ -341,5 +401,29 @@ export class PropertiesService {
         'Could not invalidate property search cache; existing entries may remain until their TTL expires.',
       );
     }
+  }
+
+  private async resolveAmenityIds(
+    tx: Prisma.TransactionClient,
+    slugs: string[],
+  ): Promise<string[]> {
+    if (slugs.length === 0) {
+      return [];
+    }
+
+    const amenities = await tx.amenity.findMany({
+      where: { slug: { in: slugs } },
+      select: { id: true, slug: true },
+    });
+
+    if (amenities.length !== slugs.length) {
+      const found = new Set(amenities.map((amenity) => amenity.slug));
+      const unknownSlugs = slugs.filter((slug) => !found.has(slug));
+      throw new BadRequestException(
+        `Unknown amenity slugs: ${unknownSlugs.join(', ')}`,
+      );
+    }
+
+    return amenities.map((amenity) => amenity.id);
   }
 }
