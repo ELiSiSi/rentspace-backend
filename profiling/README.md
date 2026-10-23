@@ -29,15 +29,15 @@ Configuration: Reduced load profile, up to 10 VUs, approximately 50 seconds.
 
 | Metric | Result | Threshold | Outcome |
 |---|---:|---:|---|
-| HTTP requests | 882 | — | Recorded |
-| Throughput | 17.47 requests/sec | — | Recorded |
+| HTTP requests | 882 | - | Recorded |
+| Throughput | 17.47 requests/sec | - | Recorded |
 | HTTP request failure rate | 0.00% | Below 1% | Passed |
 | Checks | 1323/1323 | Above 95% | Passed |
 | API error rate | 0.00% | Below 1% | Passed |
 | Property search p95 | 32.86 ms | Below 1000 ms | Passed |
 | Unit availability p95 | 16.69 ms | Below 1000 ms | Passed |
-| Overall HTTP duration p95 | 31.70 ms | — | Recorded |
-| Overall HTTP duration maximum | 47.79 ms | — | Recorded |
+| Overall HTTP duration p95 | 31.70 ms | - | Recorded |
+| Overall HTTP duration maximum | 47.79 ms | - | Recorded |
 
 All configured thresholds passed in this run.
 
@@ -66,12 +66,24 @@ This records the observed workaround; the underlying cause of the IPv4 forwardin
 
 ## Memory Profiling Status
 
-Memory usage under the 100,000-booking workload has not yet been measured.
+The optional `/bookings/me` probe was successfully run against the seeded dataset of 100,000 confirmed bookings while Docker container memory was sampled.
 
-The `/bookings/me` memory probe was not executed because it requires a valid authentication token for the seeded guest.
+| Measurement | Observed result |
+|---|---:|
+| Booking-list latency | 7.44 seconds |
+| Response size | 60,025,011 bytes (~60.0 MB) |
+| Application-container peak sampled memory | 941.2 MiB (12.09%) |
+| PostgreSQL-container peak sampled memory | 129.7 MiB (1.67%) |
+| Redis-container peak sampled memory | 8.852 MiB (0.11%) |
+| Total HTTP requests in the k6 run | 879 |
+| HTTP failures / API errors | 0% / 0% |
+| Property-search latency, P95 | 34.18 ms |
+| Unit-availability latency, P95 | 13.23 ms |
+| Checks passed | 100% |
 
-Do not interpret idle container memory samples as memory usage under load.
+Docker reported a 7.6 GiB memory limit/basis in these readings. The memory values above are the highest observed samples, not a continuous, instrumented Node.js heap profile. The sampler recorded 32 samples per container in this run.
 
+**Performance finding:** returning 100,000 bookings in one response takes 7.44 seconds and transfers approximately 60 MB. Pagination and response-size limits should be evaluated. Do not treat this result alone as proof that the endpoint is production-ready.
 ## Result Files
 
 - `booking-summary-low-load.json`: k6 summary from the successful reduced-load run.

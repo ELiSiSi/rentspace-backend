@@ -132,6 +132,12 @@ See `profiling/README.md` for details and result files.
 
 ### Memory Profiling
 
-Memory usage under a request returning 100,000 bookings has not yet been measured. The optional `/bookings/me` test requires a valid token for the seeded guest.
+Memory profiling was completed locally using k6 and the `/bookings/me` probe against 100,000 confirmed bookings.
 
-Idle container memory readings are not a substitute for memory profiling under load.
+- Booking-list latency: 7.44 seconds.
+- Response size: 60,025,011 bytes (about 60.0 MB).
+- Peak sampled application-container memory: 941.2 MiB (12.09% of Docker-reported 7.6 GiB).
+- Peak sampled PostgreSQL-container memory: 129.7 MiB (1.67%).
+- Peak sampled Redis-container memory: 8.852 MiB (0.11%).
+
+The probe passed, with 0% HTTP failures and 0% API errors in the k6 run. These memory figures are the highest observed Docker stats samples, not an instrumented Node.js heap profile. Returning 100,000 bookings in a single response is a performance concern; pagination and response-size limits should be evaluated before production.
