@@ -1,0 +1,478 @@
+openapi: 3.0.3
+info:
+  title: Rehletna Stay Backend API
+  version: 1.0.0
+  description: Property discovery and booking API.
+
+servers:
+  - url: http://localhost:3000
+
+tags:
+  - name: Authentication
+  - name: Users
+  - name: Properties
+  - name: Quotes
+  - name: Bookings
+  - name: Payments
+  - name: Units
+  - name: Health
+
+paths:
+  /auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register a guest account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, fullName]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 320
+                password:
+                  type: string
+                  minLength: 12
+                  maxLength: 72
+                fullName:
+                  type: string
+                  minLength: 2
+                  maxLength: 120
+      responses:
+        '201':
+          description: Account created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Email already registered
+
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: Authenticate with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  maxLength: 72
+      responses:
+        '200':
+          description: Authentication successful
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /users/me:
+    get:
+      tags: [Users]
+      summary: Get the current user's profile
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: User profile
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /properties:
+    get:
+      tags: [Properties]
+      summary: Search published properties
+      parameters:
+        - name: city
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: Published property results
+
+  /properties/{id}:
+    get:
+      tags: [Properties]
+      summary: Get published property details
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Property details
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /host/properties:
+    post:
+      tags: [Properties]
+      summary: Create a property as a host
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PropertyInput'
+      responses:
+        '201':
+          description: Property created as DRAFT
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /host/properties/{id}:
+    patch:
+      tags: [Properties]
+      summary: Update an owned property
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PropertyUpdate'
+      responses:
+        '200':
+          description: Property updated
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/properties/{id}/status:
+    patch:
+      tags: [Properties]
+      summary: Publish or suspend a property
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [PUBLISHED, SUSPENDED]
+      responses:
+        '200':
+          description: Property status updated
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /quotes:
+    post:
+      tags: [Quotes]
+      summary: Create a server-calculated price quote
+      description: Quotes expire after 15 minutes and do not reserve inventory.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [unitId, checkIn, checkOut, guestCount]
+              properties:
+                unitId:
+                  type: string
+                checkIn:
+                  type: string
+                  format: date
+                checkOut:
+                  type: string
+                  format: date
+                guestCount:
+                  type: integer
+                  minimum: 1
+      responses:
+        '201':
+          description: Quote created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Requested dates cannot be quoted
+
+  /bookings/holds:
+    post:
+      tags: [Bookings]
+      summary: Create a five-minute booking hold
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quoteId]
+              properties:
+                quoteId:
+                  type: string
+                  maxLength: 128
+      responses:
+        '201':
+          description: Booking hold created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Quote invalid, expired, used, or dates conflict
+
+  /bookings/me:
+    get:
+      tags: [Bookings]
+      summary: List the current user's bookings
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: User bookings, newest first
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /bookings/{id}/cancel:
+    post:
+      tags: [Bookings]
+      summary: Cancel a booking owned by the current user
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Cancellation result
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Booking is not cancellable
+
+  /payments/mock/confirm:
+    post:
+      tags: [Payments]
+      summary: Confirm payment using the mock provider
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bookingId]
+              properties:
+                bookingId:
+                  type: string
+                  maxLength: 128
+      responses:
+        '200':
+          description: Payment processed
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Hold expired or request conflicts with existing state
+
+  /host/units/{id}/blocks:
+    post:
+      tags: [Units]
+      summary: Block dates for an owned unit
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startDate, endDate]
+              properties:
+                startDate:
+                  type: string
+                  format: date
+                endDate:
+                  type: string
+                  format: date
+                reason:
+                  type: string
+                  maxLength: 255
+      responses:
+        '201':
+          description: Availability block created
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Block conflicts with existing availability
+
+  /units/{id}/availability:
+    get:
+      tags: [Units]
+      summary: Get unit availability and nightly prices
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: startDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          required: true
+          description: Exclusive end date
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Availability and price information
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /health/live:
+    get:
+      tags: [Health]
+      summary: Check whether the application is alive
+      responses:
+        '200':
+          description: Application is alive
+
+  /health/ready:
+    get:
+      tags: [Health]
+      summary: Check PostgreSQL and Redis readiness
+      responses:
+        '200':
+          description: Required dependencies are ready
+        '503':
+          description: A required dependency is unavailable
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Reuse the same key when retrying the same logical request.
+      schema:
+        type: string
+        maxLength: 255
+
+  responses:
+    BadRequest:
+      description: Request validation failed
+    Unauthorized:
+      description: Authentication is required or credentials are invalid
+    Forbidden:
+      description: The caller does not have the required role
+    NotFound:
+      description: Resource not found or not accessible to the caller
+
+  schemas:
+    PropertyInput:
+      type: object
+      required: [title, city, address]
+      properties:
+        title:
+          type: string
+          maxLength: 180
+        description:
+          type: string
+          maxLength: 10000
+        city:
+          type: string
+          maxLength: 100
+        address:
+          type: string
+          maxLength: 300
+
+    PropertyUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        title:
+          type: string
+          maxLength: 180
+        description:
+          type: string
+          maxLength: 10000
+        city:
+          type: string
+          maxLength: 100
+        address:
+          type: string
+          maxLength: 300

@@ -2,11 +2,21 @@
 import { AuthModule } from '../auth/auth.module';
 import { BookingsService } from './bookings.service';
 import { QuotesController } from './quotes.controller';
+import { BookingsController } from './bookings.controller';
+import { MockPaymentsController } from './mock-payments.controller';
+import { HoldExpiryWorker } from './hold-expiry.worker';
 
 @Module({
   imports: [AuthModule],
-  controllers: [QuotesController],
-  providers: [BookingsService],
+  controllers: [
+    QuotesController,
+    BookingsController,
+    MockPaymentsController,
+  ],
+  providers: [
+    BookingsService,
+    HoldExpiryWorker,
+  ],
   exports: [BookingsService],
 })
 export class BookingsModule {}

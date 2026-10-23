@@ -1,5 +1,5 @@
-﻿import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Test } from '@nestjs/testing';
 import { ValidationPipe } from '@nestjs/common';
 import {
@@ -12,10 +12,12 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/database/prisma.service';
+import { RedisService } from '../../src/redis/redis.service';
 
 describe('Properties integration', () => {
   let app: NestFastifyApplication;
   let prisma: PrismaService;
+  let redisService: RedisService;
   let jwtService: JwtService;
   let configService: ConfigService;
   let host1Token: string;
@@ -74,6 +76,7 @@ describe('Properties integration', () => {
     await app.getHttpAdapter().getInstance().ready();
 
     prisma = app.get(PrismaService);
+    redisService = app.get(RedisService);
     jwtService = app.get(JwtService);
     configService = app.get(ConfigService);
 
@@ -254,5 +257,63 @@ describe('Properties integration', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().id).toBe(testPropertyId);
     expect(res.json().status).toBe(ListingStatus.PUBLISHED);
+  });
+
+  it('uses Redis cache for repeated property searches', async () => {
+    const city = `cache-${randomUUID()}`;
+    const setSpy = vi.spyOn(redisService, 'setWithTtl');
+
+    try {
+      const url = `/properties?city=${encodeURIComponent(city)}&limit=7`;
+
+      const first = await app.getHttpAdapter().getInstance().inject({
+        method: 'GET',
+        url,
+      });
+
+      const second = await app.getHttpAdapter().getInstance().inject({
+        method: 'GET',
+        url,
+      });
+
+      expect(first.statusCode).toBe(200);
+      expect(second.statusCode).toBe(200);
+      expect(second.json()).toEqual(first.json());
+      expect(setSpy).toHaveBeenCalledTimes(1);
+      expect(setSpy).toHaveBeenCalledWith(
+        expect.stringContaining('properties:search:v'),
+        expect.any(String),
+        60,
+      );
+    } finally {
+      setSpy.mockRestore();
+    }
+  });
+
+  it('invalidates cached search results after a host updates a property', async () => {
+    const updatedTitle = `Luxury Nile Villa - Cache ${randomUUID()}`;
+
+    const update = await app.getHttpAdapter().getInstance().inject({
+      method: 'PATCH',
+      url: `/host/properties/${testPropertyId}`,
+      headers: { authorization: `Bearer ${host1Token}` },
+      payload: { title: updatedTitle },
+    });
+
+    expect(update.statusCode).toBe(200);
+
+    const search = await app.getHttpAdapter().getInstance().inject({
+      method: 'GET',
+      url: '/properties?city=Cairo',
+    });
+
+    expect(search.statusCode).toBe(200);
+
+    const found = search.json().items.find(
+      (property: { id: string }) => property.id === testPropertyId,
+    );
+
+    expect(found).toBeTruthy();
+    expect(found.title).toBe(updatedTitle);
   });
 });

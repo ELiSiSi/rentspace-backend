@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 
@@ -10,6 +11,7 @@ import {
 } from '@prisma/client';
 
 import { PrismaService } from '../../database/prisma.service';
+import { RedisService } from '../../redis/redis.service';
 import { CreatePropertyDto } from './dto/create-property.dto';
 import { UpdatePropertyDto } from './dto/update-property.dto';
 
@@ -18,6 +20,9 @@ interface PropertySearchParams {
   page?: string | number;
   limit?: string | number;
 }
+
+const SEARCH_CACHE_TTL_SECONDS = 60;
+const SEARCH_CACHE_VERSION_KEY = 'properties:search:version';
 
 const propertyDetailsInclude = {
   images: {
@@ -52,6 +57,16 @@ type SerializedProperty = Omit<PropertyDetails, 'units'> & {
   >;
 };
 
+export interface PublishedPropertySearchResult {
+  items: SerializedProperty[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
 function serializeProperty(
   property: PropertyDetails,
 ): SerializedProperty {
@@ -66,8 +81,11 @@ function serializeProperty(
 
 @Injectable()
 export class PropertiesService {
+  private readonly logger = new Logger(PropertiesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
   ) {}
 
   async createForHost(
@@ -86,10 +104,14 @@ export class PropertiesService {
       include: propertyDetailsInclude,
     });
 
+    await this.invalidateSearchCache();
+
     return serializeProperty(property);
   }
 
-  async listPublished(params: PropertySearchParams = {}) {
+  async listPublished(
+    params: PropertySearchParams = {},
+  ): Promise<PublishedPropertySearchResult> {
     const parsedPage = Number.parseInt(
       String(params.page ?? '1'),
       10,
@@ -108,15 +130,51 @@ export class PropertiesService {
       ? Math.min(50, Math.max(1, parsedLimit))
       : 20;
 
+    const city = params.city?.trim() ?? '';
+
     const where: Prisma.PropertyWhereInput = {
       status: ListingStatus.PUBLISHED,
     };
 
-    if (params.city?.trim()) {
+    if (city) {
       where.city = {
-        contains: params.city.trim(),
+        contains: city,
         mode: 'insensitive',
       };
+    }
+
+    let cacheKey: string | undefined;
+
+    try {
+      const version =
+        (await this.redis.get(SEARCH_CACHE_VERSION_KEY)) ?? '0';
+
+      const searchParams = encodeURIComponent(
+        JSON.stringify({
+          city: city.toLowerCase(),
+          page,
+          limit,
+        }),
+      );
+
+      cacheKey = `properties:search:v${version}:${searchParams}`;
+
+      const cached = await this.redis.get(cacheKey);
+
+      if (cached !== null) {
+        try {
+          return JSON.parse(cached) as PublishedPropertySearchResult;
+        } catch {
+          this.logger.warn(
+            'Invalid property search cache entry; fetching from PostgreSQL.',
+          );
+        }
+      }
+    } catch {
+      cacheKey = undefined;
+      this.logger.warn(
+        'Redis search cache unavailable; fetching from PostgreSQL.',
+      );
     }
 
     const [items, total] = await this.prisma.$transaction([
@@ -130,7 +188,7 @@ export class PropertiesService {
       this.prisma.property.count({ where }),
     ]);
 
-    return {
+    const result: PublishedPropertySearchResult = {
       items: items.map(serializeProperty),
       pagination: {
         page,
@@ -139,6 +197,22 @@ export class PropertiesService {
         totalPages: Math.ceil(total / limit),
       },
     };
+
+    if (cacheKey) {
+      try {
+        await this.redis.setWithTtl(
+          cacheKey,
+          JSON.stringify(result),
+          SEARCH_CACHE_TTL_SECONDS,
+        );
+      } catch {
+        this.logger.warn(
+          'Could not write property search results to Redis.',
+        );
+      }
+    }
+
+    return result;
   }
 
   async findPublishedById(
@@ -206,6 +280,8 @@ export class PropertiesService {
       include: propertyDetailsInclude,
     });
 
+    await this.invalidateSearchCache();
+
     return serializeProperty(property);
   }
 
@@ -214,7 +290,7 @@ export class PropertiesService {
     propertyId: string,
     status: Extract<ListingStatus, 'PUBLISHED' | 'SUSPENDED'>,
   ): Promise<SerializedProperty> {
-    return this.prisma.$transaction(async (tx) => {
+    const property = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.property.findUnique({
         where: { id: propertyId },
         select: {
@@ -227,7 +303,7 @@ export class PropertiesService {
         throw new NotFoundException('Property not found.');
       }
 
-      const property = await tx.property.update({
+      const updatedProperty = await tx.property.update({
         where: { id: propertyId },
         data: { status },
         include: propertyDetailsInclude,
@@ -249,7 +325,21 @@ export class PropertiesService {
         },
       });
 
-      return serializeProperty(property);
+      return serializeProperty(updatedProperty);
     });
+
+    await this.invalidateSearchCache();
+
+    return property;
+  }
+
+  private async invalidateSearchCache(): Promise<void> {
+    try {
+      await this.redis.increment(SEARCH_CACHE_VERSION_KEY);
+    } catch {
+      this.logger.warn(
+        'Could not invalidate property search cache; existing entries may remain until their TTL expires.',
+      );
+    }
   }
 }
