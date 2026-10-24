@@ -1,4 +1,4 @@
-﻿import {
+import {
   Body,
   Controller,
   HttpCode,
@@ -6,6 +6,7 @@
   Post,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import { RedisRateLimit } from '../../common/decorators/redis-rate-limit.decorator';
 
 import {
   ApiBadRequestResponse,
@@ -30,6 +31,7 @@ export class AuthController {
 
   @Post('register')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @RedisRateLimit({ bucket: 'auth:register', limit: 5, windowSeconds: 60 })
   @ApiOperation({ summary: 'Register a new guest account' })
   @ApiCreatedResponse({ description: 'Account created successfully' })
   @ApiBadRequestResponse({ description: 'Registration payload is invalid' })
@@ -40,6 +42,13 @@ export class AuthController {
 
   @Post('login')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @RedisRateLimit({
+    bucket: 'auth:login',
+    limit: 10,
+    ipLimit: 30,
+    windowSeconds: 60,
+    keyByEmail: true,
+  })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Authenticate with email and password' })
   @ApiOkResponse({ description: 'Authentication successful' })

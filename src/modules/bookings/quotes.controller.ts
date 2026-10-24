@@ -1,10 +1,11 @@
-﻿import {
+import {
   Body,
   Controller,
   Post,
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import { RedisRateLimit } from '../../common/decorators/redis-rate-limit.decorator';
 import {
   ApiBearerAuth,
   ApiBadRequestResponse,
@@ -35,6 +36,7 @@ export class QuotesController {
 
   @Post('quotes')
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @RedisRateLimit({ bucket: 'quotes:create', limit: 60, windowSeconds: 60 })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.GUEST)
   @ApiOperation({

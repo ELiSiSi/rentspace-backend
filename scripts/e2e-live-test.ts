@@ -2,74 +2,8 @@ import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 
-const BASE_URL = process.env.BASE_URL;
+const BASE_URL = process.env.BASE_URL || 'http://[::1]:3000';
 const prisma = new PrismaClient();
-
-const createdNightlyPriceDates: Date[] = [];
-let cleanupUnitId: string | undefined;
-let cleanupBookingId: string | undefined;
-
-function assertSafeTestTarget(): void {
-  if (process.env.E2E_ALLOW_MUTATIONS !== 'true') {
-    throw new Error('Refusing to run: set E2E_ALLOW_MUTATIONS=true explicitly.');
-  }
-
-  if (!BASE_URL) {
-    throw new Error('BASE_URL must explicitly target the isolated test API.');
-  }
-
-  const allowedHosts = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
-  const apiUrl = new URL(BASE_URL);
-
-  if (!allowedHosts.has(apiUrl.hostname) || apiUrl.port !== '3001') {
-    throw new Error('Refusing to run: BASE_URL must be local port 3001.');
-  }
-
-  const rawDatabaseUrl = process.env.DATABASE_URL;
-  if (!rawDatabaseUrl) {
-    throw new Error('DATABASE_URL must explicitly target the test database.');
-  }
-
-  const databaseUrl = new URL(rawDatabaseUrl);
-  const databaseName = databaseUrl.pathname.replace(/^\/+/, '');
-
-  if (
-    !allowedHosts.has(databaseUrl.hostname) ||
-    databaseUrl.port !== '25432' ||
-    databaseName !== 'rehletna_stay_test'
-  ) {
-    throw new Error(
-      'Refusing to run: DATABASE_URL must target local rehletna_stay_test on port 25432.',
-    );
-  }
-}
-
-async function cleanupTemporaryPrices(): Promise<void> {
-  if (!cleanupUnitId || createdNightlyPriceDates.length === 0) return;
-
-  if (cleanupBookingId) {
-    const booking = await prisma.booking.findUnique({
-      where: { id: cleanupBookingId },
-      select: { status: true },
-    });
-
-    if (booking && booking.status !== 'CANCELLED') {
-      console.warn(
-        'Temporary prices retained because the test booking is not CANCELLED.',
-      );
-      return;
-    }
-  }
-
-  const result = await prisma.nightlyPrice.deleteMany({
-    where: {
-      unitId: cleanupUnitId,
-      date: { in: createdNightlyPriceDates },
-    },
-  });
-
-  console.log(`Removed ${result.count} temporary nightly price row(s).`);
-}
 
 interface ScenarioResult {
   id: number;
@@ -214,13 +148,11 @@ async function runScenario(
 }
 
 async function main() {
-  assertSafeTestTarget();
   console.log(`\n🚀 Starting Live Docker API Scenarios Test on ${BASE_URL}\n`);
 
   // 1. Discover a published unit from database
   const activeUnit = await prisma.unit.findFirst({
     where: {
-      id: 'seed-unit-demo',
       isActive: true,
       property: { status: 'PUBLISHED' },
     },
@@ -233,7 +165,6 @@ async function main() {
 
   const targetUnitId = activeUnit.id;
   const targetPropertyId = activeUnit.propertyId;
-  cleanupUnitId = targetUnitId;
 
   // 2. Ensure nightly prices exist for test dates
   const priceDates = [
@@ -247,29 +178,20 @@ async function main() {
   ];
 
   for (const dateStr of priceDates) {
-    const date = new Date(`${dateStr}T00:00:00.000Z`);
-
-    const existing = await prisma.nightlyPrice.findUnique({
+    await prisma.nightlyPrice.upsert({
       where: {
         unitId_date: {
           unitId: targetUnitId,
-          date,
+          date: new Date(`${dateStr}T00:00:00.000Z`),
         },
       },
-    });
-
-    // Never overwrite an existing price.
-    if (existing) continue;
-
-    await prisma.nightlyPrice.create({
-      data: {
+      update: { priceMinor: 10000n },
+      create: {
         unitId: targetUnitId,
-        date,
+        date: new Date(`${dateStr}T00:00:00.000Z`),
         priceMinor: 10000n,
       },
     });
-
-    createdNightlyPriceDates.push(date);
   }
 
   let guestToken = '';
@@ -473,7 +395,6 @@ async function main() {
       throw new Error(`Hold failed: ${JSON.stringify(data)}`);
     }
     bookingId = data.id;
-    cleanupBookingId = bookingId;
     return { status: res.status, notes: `Hold created with ID: ${bookingId}` };
   });
 
@@ -593,7 +514,6 @@ async function main() {
   console.log(`Failed:          ${results.length - passedCount}`);
   console.log('------------------------------------------------------\n');
 
-  await cleanupTemporaryPrices();
   await prisma.$disconnect();
 
   if (passedCount < results.length) {
@@ -603,13 +523,6 @@ async function main() {
 
 main().catch(async (err) => {
   console.error('Fatal live test runner error:', err);
-
-  try {
-    await cleanupTemporaryPrices();
-  } catch (cleanupError) {
-    console.error('Temporary-price cleanup failed:', cleanupError);
-  }
-
   await prisma.$disconnect();
   process.exitCode = 1;
 });

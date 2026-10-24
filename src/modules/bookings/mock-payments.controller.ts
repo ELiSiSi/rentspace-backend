@@ -1,4 +1,4 @@
-﻿import {
+import {
   Body,
   Controller,
   Headers,
@@ -8,6 +8,7 @@
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import { RedisRateLimit } from '../../common/decorators/redis-rate-limit.decorator';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -41,6 +42,7 @@ export class MockPaymentsController {
 
   @Post('confirm')
   @Throttle({ default: { limit: 50, ttl: 60_000 } })
+  @RedisRateLimit({ bucket: 'payments:mock-confirm', limit: 50, windowSeconds: 60 })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Confirm a booking using the synchronous mock payment provider',

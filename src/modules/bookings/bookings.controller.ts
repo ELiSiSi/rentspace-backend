@@ -1,4 +1,4 @@
-﻿import {
+import {
   Body,
   Controller,
   Get,
@@ -11,6 +11,7 @@
   Query,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import { RedisRateLimit } from '../../common/decorators/redis-rate-limit.decorator';
 import {
   ApiBearerAuth,
   ApiBadRequestResponse,
@@ -47,6 +48,7 @@ export class BookingsController {
 
   @Post('holds')
   @Throttle({ default: { limit: 200, ttl: 60_000 } })
+  @RedisRateLimit({ bucket: 'bookings:holds', limit: 200, windowSeconds: 60 })
   @ApiOperation({
     summary: 'Create a five-minute booking hold from a valid quote',
     description: 'Requires an authenticated user with the GUEST role.',
