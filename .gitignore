@@ -47,3 +47,6 @@ project-guide.html
 # Generated k6 raw data and failed initial summary
 /profiling/booking-raw*.json
 /profiling/booking-summary.json
+
+# Local database backups - keep out of Git
+/backups/

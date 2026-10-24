@@ -10,6 +10,7 @@ import { hash } from 'bcryptjs';
 const prisma = new PrismaClient();
 
 async function main(): Promise<void> {
+  // Required Host test account
   const email = process.env.SEED_HOST_EMAIL;
   const password = process.env.SEED_HOST_PASSWORD;
 
@@ -37,6 +38,47 @@ async function main(): Promise<void> {
     },
   });
 
+  // Optional Admin account for an isolated test database.
+  // No Admin account is created unless both variables are supplied.
+  const adminEmail = process.env.SEED_ADMIN_EMAIL;
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD;
+
+  if (adminEmail || adminPassword) {
+    if (!adminEmail || !adminPassword) {
+      throw new Error(
+        'SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD must both be configured.',
+      );
+    }
+
+    const normalizedAdminEmail = adminEmail.trim().toLowerCase();
+
+    if (normalizedAdminEmail === normalizedEmail) {
+      throw new Error(
+        'The Admin and Host seed accounts must use different email addresses.',
+      );
+    }
+
+    const adminPasswordHash = await hash(adminPassword, 12);
+
+    await prisma.user.upsert({
+      where: { email: normalizedAdminEmail },
+      update: {
+        fullName: 'API Test Admin',
+        passwordHash: adminPasswordHash,
+        role: UserRole.ADMIN,
+      },
+      create: {
+        email: normalizedAdminEmail,
+        fullName: 'API Test Admin',
+        passwordHash: adminPasswordHash,
+        role: UserRole.ADMIN,
+      },
+    });
+
+    console.log('API test Admin account prepared.');
+  }
+
+  // Published demo property
   const property = await prisma.property.upsert({
     where: { id: 'seed-property-demo' },
     update: {
@@ -58,6 +100,7 @@ async function main(): Promise<void> {
     },
   });
 
+  // Demo unit
   await prisma.unit.upsert({
     where: { id: 'seed-unit-demo' },
     update: {
@@ -79,21 +122,31 @@ async function main(): Promise<void> {
     },
   });
 
+  // Demo amenities
   const amenities = await Promise.all([
     prisma.amenity.upsert({
       where: { slug: 'wifi' },
       update: { name: 'Wi-Fi' },
-      create: { slug: 'wifi', name: 'Wi-Fi' },
+      create: {
+        slug: 'wifi',
+        name: 'Wi-Fi',
+      },
     }),
     prisma.amenity.upsert({
       where: { slug: 'air-conditioning' },
       update: { name: 'Air conditioning' },
-      create: { slug: 'air-conditioning', name: 'Air conditioning' },
+      create: {
+        slug: 'air-conditioning',
+        name: 'Air conditioning',
+      },
     }),
     prisma.amenity.upsert({
       where: { slug: 'parking' },
       update: { name: 'Parking' },
-      create: { slug: 'parking', name: 'Parking' },
+      create: {
+        slug: 'parking',
+        name: 'Parking',
+      },
     }),
   ]);
 
@@ -105,6 +158,7 @@ async function main(): Promise<void> {
     skipDuplicates: true,
   });
 
+  // Demo property image
   await prisma.propertyImage.upsert({
     where: { id: 'seed-property-demo-image' },
     update: {
@@ -122,6 +176,7 @@ async function main(): Promise<void> {
     },
   });
 
+  // Nightly prices for the next 60 days
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
   today.setUTCDate(today.getUTCDate() + 1);

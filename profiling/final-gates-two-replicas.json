@@ -1,0 +1,16 @@
+﻿{
+    "TestedAt":  "2026-10-24T20:44:06.4127014+03:00",
+    "TargetInstances":  [
+                            "http://[::1]:3001",
+                            "http://[::1]:3002"
+                        ],
+    "ConcurrentRequests":  100,
+    "Http201":  1,
+    "Http409":  99,
+    "UnexpectedResponses":  [
+
+                            ],
+    "TwoReplicaConcurrencyPassed":  true,
+    "ChangedPayloadStatus":  409,
+    "ChangedPayloadRejected":  true
+}

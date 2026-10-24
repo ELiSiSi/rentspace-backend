@@ -1,0 +1,11 @@
+﻿{
+    "TestedAt":  "2026-10-24T20:09:42.6237596+03:00",
+    "PageSize":  100,
+    "Bookings":  100000,
+    "Pages":  1000,
+    "ElapsedSeconds":  61.2,
+    "PageP50Ms":  49.59,
+    "PageP95Ms":  83.08,
+    "PageMaxMs":  122.66,
+    "PayloadMB":  57.28
+}

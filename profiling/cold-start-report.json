@@ -1,0 +1,16 @@
+﻿{
+    "TestedAt":  "2026-10-24T20:36:00.3582630+03:00",
+    "Project":  "rehletna-coldstart-ea275453",
+    "StartedAt":  "2026-10-24T20:35:12.7921230+03:00",
+    "PassedAllChecks":  true,
+    "Results":  [
+                    "PASS: Fresh PostgreSQL and Redis containers started.",
+                    "PASS: Prisma migrations applied to fresh database.",
+                    "PASS: Seed completed on fresh database.",
+                    "PASS: API became ready after fresh start and migrations.",
+                    "PASS: Property search returned HTTP 200 during Redis outage.",
+                    "PASS: Redis restarted and API readiness recovered.",
+                    "PASS: API readiness recovered after PostgreSQL restart.",
+                    "PASS: API readiness recovered after application restart."
+                ]
+}

@@ -1,0 +1,12 @@
+﻿{
+    "TestedAt":  "2026-10-24T20:12:34.6544824+03:00",
+    "BaseUrl":  "http://[::1]:3001",
+    "PageSize":  100,
+    "Bookings":  100000,
+    "Pages":  1000,
+    "ElapsedSeconds":  73.9,
+    "PageP50Ms":  63.3,
+    "PageP95Ms":  95.43,
+    "PageMaxMs":  136.47,
+    "PayloadMB":  57.28
+}

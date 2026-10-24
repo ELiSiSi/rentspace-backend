@@ -162,3 +162,81 @@ $env:BASE_URL = "http://[::1]:3000"
 
 Remove-Item Env:BASE_URL -ErrorAction SilentlyContinue
 ```
+
+## Latest Reproducible Local Results — 2026-10-24
+
+### Environment
+
+- OS: Windows 11
+- Node.js: 24
+- PostgreSQL: 16
+- Redis: 7
+- Test API: `http://[::1]:3001`
+- Database: `rehletna_stay_test`
+- Load-test dataset: 100,000 properties, 100,000 units, and 100,000 bookings.
+
+### Search Load Tests
+
+| Metric | 5 VUs / 30 seconds | 20 VUs / 60 seconds |
+|---|---:|---:|
+| HTTP requests | 663 | 5,730 |
+| Throughput | 21.99 req/s | 95.26 req/s |
+| Average latency | 26.29 ms | 9.12 ms |
+| Median latency (p50) | 33.06 ms | 4.31 ms |
+| p95 latency | 39.84 ms | 36.28 ms |
+| Maximum latency | 140.23 ms | 129.12 ms |
+| HTTP request failure rate | 0% | 0% |
+
+Both tests completed with all HTTP 200 checks passing. These are local measurements for the specified load profiles, not a production capacity guarantee.
+
+Result files:
+
+- `k6-search-5vus-30s-summary.json`
+- `k6-search-20vus-60s-summary.json`
+
+### Paginated Booking Retrieval
+
+The current API retrieved 100,000 bookings using `GET /bookings/me?limit=100` and following `nextCursor` until completion.
+
+| Metric | Run without memory sampling | Run with memory sampling |
+|---|---:|---:|
+| Bookings retrieved | 100,000 | 100,000 |
+| Pages | 1,000 | 1,000 |
+| Page size | 100 | 100 |
+| Total elapsed time | 61.2 s | 73.9 s |
+| Page latency p50 | 49.59 ms | 63.30 ms |
+| Page latency p95 | 83.08 ms | 95.43 ms |
+| Maximum page latency | 122.66 ms | 136.47 ms |
+| Aggregate response payload | 57.28 MiB | 57.28 MiB |
+
+The runs were sequential pagination traversals. Their latency results are not concurrent booking-list load-test results. The run with Docker memory sampling had additional measurement overhead.
+
+Result file: `booking-paginated-test-20261024.json`
+
+### Container Memory During Pagination
+
+Memory was sampled using `docker stats` for `rehletna-stay-test-app`.
+
+| Metric | Result |
+|---|---:|
+| Samples | 33 |
+| First sample | 230.2 MiB |
+| Average | 235.46 MiB |
+| Minimum | 230.2 MiB |
+| Peak | 237.9 MiB |
+| Final sample | 237.2 MiB |
+
+Artifacts:
+
+- `booking-paginated-memory-samples.csv`
+- `booking-paginated-memory-result.json`
+
+The sampled container memory rose by 7.7 MiB from the first sample to the peak in this run. These container-level samples do not directly measure Node.js heap usage or prove the absence of a memory leak.
+
+### Limitations and Follow-up
+
+- Measurements were taken on a local development environment.
+- The tested search load was limited to 5 and 20 virtual users.
+- Pagination was measured sequentially, not under concurrent list traffic.
+- Multi-replica concurrency and prolonged memory stability still require separate verification.
+- Preserve the older unpaginated benchmark as historical data; do not use it as the current paginated behavior.
