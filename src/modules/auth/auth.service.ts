@@ -33,13 +33,17 @@ export interface PublicUser {
 
 @Injectable()
 export class AuthService {
-  private readonly accessTokenTtl = 900;
+  private readonly accessTokenTtl: number;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
-  ) {}
+  ) {
+    this.accessTokenTtl = this.parseAccessTokenTtl(
+      this.configService.get<string>('JWT_ACCESS_TTL', '15m'),
+    );
+  }
 
   async register(input: RegisterInput) {
     this.validatePasswordByteLength(input.password);
@@ -122,6 +126,33 @@ export class AuthService {
         'Password must not exceed 72 bytes when encoded as UTF-8.',
       );
     }
+  }
+
+  private parseAccessTokenTtl(value: string): number {
+    const match = /^(\d+)(s|m|h|d)?$/.exec(value.trim());
+
+    if (!match) {
+      throw new Error(
+        'JWT_ACCESS_TTL must be a positive duration such as 900, 15m, 1h, or 1d.',
+      );
+    }
+
+    const amount = Number(match[1]);
+    const multipliers: Record<'s' | 'm' | 'h' | 'd', number> = {
+      s: 1,
+      m: 60,
+      h: 60 * 60,
+      d: 24 * 60 * 60,
+    };
+    const unit = (match[2] ?? 's') as 's' | 'm' | 'h' | 'd';
+    const multiplier = multipliers[unit];
+    const seconds = amount * multiplier;
+
+    if (!Number.isSafeInteger(seconds) || seconds < 60 || seconds > 86_400) {
+      throw new Error('JWT_ACCESS_TTL must be between 60 seconds and 24 hours.');
+    }
+
+    return seconds;
   }
 
   private async createAuthResponse(user: PublicUser) {

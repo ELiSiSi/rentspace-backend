@@ -130,9 +130,14 @@ The JSON and YAML specifications document the same API paths and HTTP methods.
 ## Security and Booking Integrity
 
 - Never commit `.env`, real credentials, production database access, or customer data.
+- `JWT_ACCESS_SECRET` is mandatory for Docker; use a unique, high-entropy value.
+- `JWT_ACCESS_TTL` accepts a duration from 60 seconds to 24 hours (for example, `15m`).
+- Requests are rate-limited per client IP. Login and registration are limited
+  more strictly than quote, hold, and mock-payment operations.
 - PostgreSQL is the authoritative source for booking integrity.
 - Redis must never be the sole guarantee against overlapping bookings.
 - Database constraints must protect against overlapping active reservations, including concurrent booking attempts.
+- PostgreSQL CHECK constraints protect positive guest/date ranges and non-negative money values.
 - The mock payment flow is intended for assessment and testing, not real payment processing.
 
 ## Performance and Load Testing

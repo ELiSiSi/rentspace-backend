@@ -274,4 +274,47 @@ describe('Safety Gate #1 — zero overlapping active bookings per unit', () => {
       await prisma.property.deleteMany({ where: { id: prop2.id } });
     }
   }, 30000);
+
+  it('does not globally serialize 100 concurrent bookings for different units', async () => {
+    const property = await prisma.property.create({
+      data: {
+        hostId: userId,
+        title: `Independent Units ${suffix}`,
+        city: 'Cairo',
+        address: 'Independent units test address',
+        status: ListingStatus.PUBLISHED,
+        units: {
+          create: Array.from({ length: 100 }, (_, index) => ({
+            name: `Independent Unit ${index + 1}`,
+            maxGuests: 2,
+            currency: 'EGP',
+            cleaningFeeMinor: 0n,
+          })),
+        },
+      },
+      include: { units: true },
+    });
+
+    try {
+      const results = await Promise.allSettled(
+        property.units.map((unit) =>
+          insertBooking({
+            unitId: unit.id,
+            checkIn: '2027-08-01',
+            checkOut: '2027-08-02',
+            status: BookingStatus.PENDING_HOLD,
+          }),
+        ),
+      );
+
+      expect(results.filter((result) => result.status === 'fulfilled'))
+        .toHaveLength(100);
+    } finally {
+      await prisma.booking.deleteMany({
+        where: { unitId: { in: property.units.map((unit) => unit.id) } },
+      });
+      await prisma.unit.deleteMany({ where: { propertyId: property.id } });
+      await prisma.property.deleteMany({ where: { id: property.id } });
+    }
+  }, 30000);
 });

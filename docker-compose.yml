@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_password_change_me}
       POSTGRES_DB: ${POSTGRES_DB:-rehletna_stay}
     ports:
-      - "25432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-25432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -20,7 +20,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -36,9 +36,35 @@ services:
       PORT: 3000
       DATABASE_URL: "postgresql://${POSTGRES_USER:-rehletna}:${POSTGRES_PASSWORD:-local_dev_password_change_me}@postgres:5432/${POSTGRES_DB:-rehletna_stay}?schema=public"
       REDIS_URL: "redis://redis:6379"
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-development-only-change-this-secret}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET must be set in .env}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      BOOKING_SERVICE_FEE_BPS: ${BOOKING_SERVICE_FEE_BPS:-500}
+      ENABLE_HOLD_EXPIRY_WORKER: "false"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command:
+      - sh
+      - -c
+      - pnpm exec prisma migrate deploy && pnpm start:prod
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-rehletna}:${POSTGRES_PASSWORD:-local_dev_password_change_me}@postgres:5432/${POSTGRES_DB:-rehletna_stay}?schema=public"
+      REDIS_URL: "redis://redis:6379"
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET must be set in .env}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      BOOKING_SERVICE_FEE_BPS: ${BOOKING_SERVICE_FEE_BPS:-500}
+      ENABLE_HOLD_EXPIRY_WORKER: "true"
     depends_on:
       postgres:
         condition: service_healthy

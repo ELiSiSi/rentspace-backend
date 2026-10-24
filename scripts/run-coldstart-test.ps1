@@ -1,8 +1,7 @@
 ﻿$ErrorActionPreference = 'Stop'
 
 $project = 'rehletna-coldstart-' + [guid]::NewGuid().ToString('N').Substring(0,8)
-$override = '.\docker-compose.coldstart.override.yml'
-$composeArgs = @('-p', $project, '-f', '.\docker-compose.yml', '-f', $override)
+$composeArgs = @('-p', $project, '-f', '.\docker-compose.yml')
 
 $startedAt = Get-Date
 $results = [System.Collections.Generic.List[string]]::new()
@@ -13,7 +12,7 @@ function Wait-ColdStartReady {
     for ($i = 0; $i -lt 45; $i++) {
         try {
             $r = Invoke-WebRequest -UseBasicParsing `
-                -Uri 'http://[::1]:3300/health/ready' -TimeoutSec 3
+                -Uri 'http://127.0.0.1:3300/health/ready' -TimeoutSec 3
             if ([int]$r.StatusCode -eq 200) { return }
         } catch {}
         Start-Sleep -Seconds 2
@@ -37,9 +36,9 @@ function Wait-ColdStartService {
 }
 
 try {
-    if (-not (Test-Path $override)) {
-        throw "Missing temporary override file: $override"
-    }
+    $env:APP_PORT = '3300'
+    $env:POSTGRES_PORT = '35432'
+    $env:REDIS_PORT = '36379'
 
     # Preflight: resolve the configuration without printing environment secrets.
     $configText = & docker compose @composeArgs config --format json
@@ -140,7 +139,7 @@ try {
 
     try {
         $search = Invoke-WebRequest -UseBasicParsing `
-            -Uri 'http://[::1]:3300/properties?limit=1' -TimeoutSec 15
+            -Uri 'http://127.0.0.1:3300/properties?limit=1' -TimeoutSec 15
 
         if ([int]$search.StatusCode -ne 200) {
             throw "Search returned HTTP $([int]$search.StatusCode) while Redis was stopped."
@@ -194,7 +193,6 @@ finally {
         & docker compose @composeArgs down -v --remove-orphans
 
         if ($LASTEXITCODE -eq 0) {
-            Remove-Item -LiteralPath $override -Force -ErrorAction SilentlyContinue
             Write-Host 'Temporary containers, network, and isolated volumes were removed.'
         }
         else {

@@ -17,7 +17,9 @@ import { HoldExpiryWorker } from './hold-expiry.worker';
   ],
   providers: [
     BookingsService,
-    HoldExpiryWorker,
+    ...(process.env.ENABLE_HOLD_EXPIRY_WORKER === 'false'
+      ? []
+      : [HoldExpiryWorker]),
   ],
   exports: [BookingsService],
 })

@@ -7,6 +7,7 @@
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -39,6 +40,7 @@ export class MockPaymentsController {
   ) {}
 
   @Post('confirm')
+  @Throttle({ default: { limit: 50, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Confirm a booking using the synchronous mock payment provider',

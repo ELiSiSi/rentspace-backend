@@ -90,7 +90,9 @@ docker compose logs postgres --tail 100
 
 After the cause is resolved, subsequent scheduled executions can process holds that remain eligible for expiry.
 
-The worker runs inside the application process. It cannot execute while the application is stopped.
+In Docker Compose, the worker runs as a separate `worker` service. The API has
+the expiry worker disabled, so scaling API replicas does not unintentionally
+scale the scheduler. The worker cannot execute while its container is stopped.
 
 ## 4. Health Checks
 

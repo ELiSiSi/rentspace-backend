@@ -4,6 +4,7 @@
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
   ApiBadRequestResponse,
@@ -33,6 +34,7 @@ export class QuotesController {
   ) {}
 
   @Post('quotes')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.GUEST)
   @ApiOperation({
