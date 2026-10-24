@@ -1,6 +1,6 @@
 # Rehletna Stay Backend
 
-Backend assessment project for property discovery, availability, price quotation, temporary holds, mock payments, and booking confirmation.
+Backend assessment project for property discovery, availability, price quotation, temporary booking holds, mock payments, and booking confirmation.
 
 ## Stack
 
@@ -68,9 +68,7 @@ docker compose up --build
 
 ## API Documentation
 
-Swagger UI:
-
-[Swagger UI](http://localhost:3000/docs)
+Swagger UI: [http://localhost:3000/docs](http://localhost:3000/docs)
 
 OpenAPI specification files:
 
@@ -82,14 +80,10 @@ The JSON and YAML specifications document the same API paths and HTTP methods.
 ## Host Inventory and Booking Access
 
 - Hosts can create and update units only under properties they own.
-- Hosts can create or replace nightly prices using integer minor currency
-  amounts; a request can contain at most 365 dates.
-- Property create/update accepts optional `imageUrls` and `amenitySlugs`.
-  Amenity slugs must exist in the seeded amenity catalog.
-- Quote, hold, payment, guest booking-list, and cancellation routes require the
-  GUEST role. Hosts cannot perform Guest booking operations.
-- Administrators can inspect bookings through `GET /admin/bookings`, with an
-  optional status filter.
+- Hosts can create or replace nightly prices using integer minor currency amounts; a request can contain at most 365 dates.
+- Property create/update accepts optional `imageUrls` and `amenitySlugs`. Amenity slugs must exist in the seeded amenity catalog.
+- Quote, hold, payment, guest booking-list, and cancellation routes require the `GUEST` role. Hosts cannot perform Guest booking operations.
+- Administrators can inspect bookings through `GET /admin/bookings`, with an optional status filter.
 - `GET /bookings/me` and `GET /admin/bookings` are cursor-paginated:
 
   ```text
@@ -97,12 +91,8 @@ The JSON and YAML specifications document the same API paths and HTTP methods.
   GET /bookings/me?limit=50&cursor=<nextCursor>
   ```
 
-  The default page size is 50 and the maximum is 100. Responses include
-  `nextCursor`, which is `null` when there are no further results.
-- `POST /payments/mock/confirm` accepts `outcome: "SUCCEEDED"` or
-  `outcome: "FAILED"`; omitting outcome uses the successful mock result.
-  A failed attempt is recorded atomically, transitions the booking to
-  `PAYMENT_FAILED`, and releases its inventory.
+  The default page size is 50 and the maximum is 100. Responses include `nextCursor`, which is `null` when there are no further results.
+- `POST /payments/mock/confirm` accepts `outcome: "SUCCEEDED"` or `outcome: "FAILED"`; omitting `outcome` uses the successful mock result. A failed attempt is recorded atomically, transitions the booking to `PAYMENT_FAILED`, and releases its inventory.
 
 ## Health Endpoints
 
@@ -118,27 +108,44 @@ The JSON and YAML specifications document the same API paths and HTTP methods.
 | `pnpm dev` | Start the development server |
 | `pnpm build` | Build the application |
 | `pnpm start:prod` | Start the production build |
-| `pnpm test` | Run the automated test suite |
+| `pnpm test` | Run the automated Vitest suite |
 | `pnpm test:watch` | Run tests in watch mode |
 | `pnpm test:cov` | Run tests with coverage |
 | `pnpm test:integration` | Run integration tests |
 | `pnpm test:concurrency` | Run concurrency tests |
+| `pnpm typecheck` | Run TypeScript type checking |
 | `pnpm prisma:generate` | Generate Prisma Client |
 | `pnpm db:migrate` | Apply development migrations |
 | `pnpm db:seed` | Create development seed data |
+
+The extended API assessment suite can be run from PowerShell with:
+
+```powershell
+./scripts/api-tests/Run-All.ps1 -IncludeMutatingTests -IncludeConcurrency
+```
 
 ## Security and Booking Integrity
 
 - Never commit `.env`, real credentials, production database access, or customer data.
 - `JWT_ACCESS_SECRET` is mandatory for Docker; use a unique, high-entropy value.
 - `JWT_ACCESS_TTL` accepts a duration from 60 seconds to 24 hours (for example, `15m`).
-- Requests are rate-limited per client IP. Login and registration are limited
-  more strictly than quote, hold, and mock-payment operations.
-- PostgreSQL is the authoritative source for booking integrity.
-- Redis must never be the sole guarantee against overlapping bookings.
-- Database constraints must protect against overlapping active reservations, including concurrent booking attempts.
-- PostgreSQL CHECK constraints protect positive guest/date ranges and non-negative money values.
+- PostgreSQL is the authoritative source for booking integrity. Redis is not the sole guarantee against overlapping bookings.
+- Database constraints protect against overlapping active reservations and PostgreSQL `CHECK` constraints protect positive guest/date ranges and non-negative money values.
 - The mock payment flow is intended for assessment and testing, not real payment processing.
+
+### Redis-backed Rate Limiting
+
+The application uses a Redis-backed guard with atomic counters and TTLs, so configured limits are shared across API instances rather than kept only in each process's memory. The guard fails closed with HTTP `503` when Redis is unavailable for a protected route; requests exceeding a configured limit receive HTTP `429`.
+
+| Endpoint | Limit |
+|---|---|
+| `POST /auth/register` | 5 requests per client IP per 60 seconds |
+| `POST /auth/login` | 10 requests per email and 30 requests per client IP per 60 seconds |
+| `POST /quotes` | 60 requests per client IP per 60 seconds |
+| `POST /bookings/holds` | 200 requests per client IP per 60 seconds |
+| `POST /payments/mock/confirm` | 50 requests per client IP per 60 seconds |
+
+Client IP detection uses the framework-provided request IP. Configure trusted proxies explicitly when deploying behind a proxy; do not blindly trust an incoming `X-Forwarded-For` header.
 
 ## Performance and Load Testing
 
@@ -156,7 +163,7 @@ pnpm exec tsx ./scripts/seed-large-properties.ts
 pnpm exec tsx ./scripts/seed-large-bookings.ts
 ```
 
-These scripts are intended for local performance testing.
+These scripts are intended for local performance testing. Run them only against a dedicated local/test database, not a production database.
 
 ### Running k6
 
@@ -179,7 +186,7 @@ The raw k6 output files are generated locally and should not be committed unless
 
 ### Reduced-Load Results
 
-The successful reduced-load test used up to 10 virtual users for approximately 50 seconds.
+The recorded reduced-load test used up to 10 virtual users for approximately 50 seconds.
 
 | Metric | Measured Result |
 |---|---:|
@@ -195,9 +202,7 @@ These measurements describe one recorded local test and do not guarantee product
 
 ### Paginated Booking Retrieval: 100,000 Bookings
 
-The booking list was traversed sequentially using `limit=100` and each
-`nextCursor` until all 100,000 seeded bookings had been read (1,000 pages).
-Docker application-container memory was sampled during the traversal.
+The booking list was traversed sequentially using `limit=100` and each `nextCursor` until all 100,000 seeded bookings had been read (1,000 pages). Docker application-container memory was sampled during the traversal.
 
 Generate a short-lived local test token:
 
@@ -218,27 +223,23 @@ Measured results:
 | Application-container memory samples | 18 |
 | Application-container sampled baseline / peak | 133.7 / 292.6 MiB |
 
-The previous unpaginated baseline took 7.44 seconds and returned approximately
-60 MB in one response, with 941.2 MiB as the peak sampled application-container
-memory. The paginated traversal transfers a similar aggregate payload but
-limits each response to at most 100 bookings. Memory is sampled Docker
-container memory, not an instrumented Node.js heap profile.
+The previous unpaginated baseline took 7.44 seconds and returned approximately 60 MB in one response, with 941.2 MiB as the peak sampled application-container memory. The paginated traversal transfers a similar aggregate payload but limits each response to at most 100 bookings. Memory is sampled Docker container memory, not an instrumented Node.js heap profile.
 
-See `profiling/README.md` for the recorded results. The existing
-`profiling/booking-memory-samples.csv` contains historical samples from the
-unpaginated baseline, not the paginated traversal above.
+See `profiling/README.md` for the recorded results. The existing `profiling/booking-memory-samples.csv` contains historical samples from the unpaginated baseline, not the paginated traversal above.
 
 ## Verification Results
 
-Latest verification in this workspace:
+Recorded local verification results (October 24, 2026):
 
-- `pnpm build`: passed (`nest build`).
 - `pnpm typecheck`: passed (`tsc --noEmit`).
-- `pnpm test`: passed, 77 tests across 12 files.
-- `docker compose up --build -d`: passed; `/health/ready` returned HTTP 200 with PostgreSQL and Redis reported healthy.
+- `pnpm test`: passed, 81 tests across 13 files.
+- `pnpm build`: passed (`nest build`).
+- API assessment suite with mutating and concurrency tests enabled: 107 passed, 0 failed, 0 skipped.
+- Redis rate-limit canary: two API instances shared the Redis counter; the 11th test login attempt returned HTTP `429` after the first 10 attempts returned authentication failures.
+- A Docker cold-start and health-readiness check passed in a previous local run; repeat it after rebuilding from the commit being submitted to verify the exact submitted checkout.
+
+**Release verification note:** the 107-test API run targeted `http://[::1]:3001`. Before using it as final evidence for a submission, rebuild/restart that API from the exact commit being submitted and rerun the suite so the tested process cannot be an older image.
 
 ## Repository
 
-GitHub:
-
-[GitHub repository](https://github.com/ELiSiSi/rehletna-stay-backend)
+GitHub: [ELiSiSi/rehletna-stay-backend](https://github.com/ELiSiSi/rehletna-stay-backend)
