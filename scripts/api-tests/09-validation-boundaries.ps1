@@ -63,19 +63,31 @@ function Invoke-ValidationBoundaryTests {
         }
     )
 
-    foreach ($case in $authCases) {
-        $testCase = $case
+   # The global register rate limiter runs before DTO validation.
+   # Wait for earlier suite traffic to expire before the boundary cases.
+   Write-Host 'Waiting 61 seconds for prior registration rate-limit traffic to expire...' -ForegroundColor Yellow
+   Start-Sleep -Seconds 61
 
-        Invoke-ApiTest -Name $testCase.Name -Test {
-            $r = Invoke-ApiRequest `
-                -Method POST `
-                -Path '/auth/register' `
-                -Body $testCase.Body
+   $registerCaseIndex = 0
+   foreach ($case in $authCases) {
+       $testCase = $case
 
-            Assert-Status $r 400 $testCase.Name
-        }
-    }
+       Invoke-ApiTest -Name $testCase.Name -Test {
+           $r = Invoke-ApiRequest `
+               -Method POST `
+               -Path '/auth/register' `
+               -Body $testCase.Body
 
+           Assert-Status $r 400 $testCase.Name
+       }
+
+       $registerCaseIndex++
+
+       if ($registerCaseIndex -eq 5 -and $registerCaseIndex -lt $authCases.Count) {
+           Write-Host 'Waiting 61 seconds before the final registration boundary case...' -ForegroundColor Yellow
+           Start-Sleep -Seconds 61
+       }
+   }
     $loginCases = @(
         @{
             Name = 'Login rejects malformed email'

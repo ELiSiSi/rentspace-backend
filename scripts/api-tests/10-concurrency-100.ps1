@@ -1,4 +1,4 @@
-﻿param(
+param(
     [Alias('IncludeMutatingTests')]
     [switch]$WriteTests,
 
@@ -43,6 +43,45 @@ function New-ConcurrentHoldRequest {
     return $request
 }
 
+function Invoke-ConcurrencyQuoteRequest {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Token,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Body
+    )
+
+    if ($null -eq $global:ApiTestQuoteRateWindowStart) {
+        $global:ApiTestQuoteRateWindowStart = Get-Date
+        $global:ApiTestQuoteRateWindowCount = 0
+    }
+
+    # Stay below the API's 60-requests-per-minute Quote limit.
+    if ($global:ApiTestQuoteRateWindowCount -ge 45) {
+        $elapsed = ((Get-Date) - [datetime]$global:ApiTestQuoteRateWindowStart).TotalSeconds
+        $waitSeconds = [int][Math]::Ceiling(61 - $elapsed)
+
+        if ($waitSeconds -gt 0) {
+            Write-Host ("Quote setup waiting {0} seconds for the rate-limit window." -f $waitSeconds) -ForegroundColor Yellow
+            Start-Sleep -Seconds $waitSeconds
+        }
+
+        $global:ApiTestQuoteRateWindowStart = Get-Date
+        $global:ApiTestQuoteRateWindowCount = 0
+    }
+
+    $global:ApiTestQuoteRateWindowCount++
+
+    return Invoke-ApiRequest `
+        -Method 'POST' `
+        -Path '/quotes' `
+        -Token $Token `
+        -Body $Body
+}
+
+
+
 function Invoke-100ConcurrentHoldTest {
     if (
         -not $global:ApiTestOptions.IncludeMutatingTests -or
@@ -65,6 +104,10 @@ function Invoke-100ConcurrentHoldTest {
 
         try {
             $guest = Ensure-TestGuest
+            # Let earlier Quote rate-limit requests expire before this test.
+            Start-Sleep -Seconds 61
+            $global:ApiTestQuoteRateWindowStart = Get-Date
+            $global:ApiTestQuoteRateWindowCount = 0
 
             # Find one available date range for the seeded test unit.
             $quoteIds = [System.Collections.Generic.List[string]]::new()
@@ -75,9 +118,7 @@ function Invoke-100ConcurrentHoldTest {
                 $candidateCheckIn = Get-TestDate $offset
                 $candidateCheckOut = Get-TestDate ($offset + 1)
 
-                $probe = Invoke-ApiRequest `
-                    -Method POST `
-                    -Path '/quotes' `
+                $probe = Invoke-ConcurrencyQuoteRequest `
                     -Token $guest.Token `
                     -Body @{
                         unitId    = $global:ApiTestConfig.SeedUnitId
@@ -106,9 +147,7 @@ function Invoke-100ConcurrentHoldTest {
 
             # Each hold needs its own quote, but every quote uses identical dates.
             for ($i = $quoteIds.Count; $i -lt 100; $i++) {
-                $quote = Invoke-ApiRequest `
-                    -Method POST `
-                    -Path '/quotes' `
+                $quote = Invoke-ConcurrencyQuoteRequest `
                     -Token $guest.Token `
                     -Body @{
                         unitId     = $global:ApiTestConfig.SeedUnitId
