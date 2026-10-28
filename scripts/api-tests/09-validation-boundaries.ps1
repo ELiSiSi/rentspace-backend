@@ -63,31 +63,33 @@ function Invoke-ValidationBoundaryTests {
         }
     )
 
-   # The global register rate limiter runs before DTO validation.
-   # Wait for earlier suite traffic to expire before the boundary cases.
-   Write-Host 'Waiting 61 seconds for prior registration rate-limit traffic to expire...' -ForegroundColor Yellow
-   Start-Sleep -Seconds 61
+    # The global register rate limiter runs before DTO validation.
+    # Wait for earlier suite traffic to expire before the boundary cases.
+    Write-Host 'Waiting 61 seconds for prior registration rate-limit traffic to expire...' -ForegroundColor Yellow
+    Start-Sleep -Seconds 61
 
-   $registerCaseIndex = 0
-   foreach ($case in $authCases) {
-       $testCase = $case
+    $registerCaseIndex = 0
 
-       Invoke-ApiTest -Name $testCase.Name -Test {
-           $r = Invoke-ApiRequest `
-               -Method POST `
-               -Path '/auth/register' `
-               -Body $testCase.Body
+    foreach ($case in $authCases) {
+        $testCase = $case
 
-           Assert-Status $r 400 $testCase.Name
-       }
+        Invoke-ApiTest -Name $testCase.Name -Test {
+            $r = Invoke-ApiRequest `
+                -Method POST `
+                -Path '/auth/register' `
+                -Body $testCase.Body
 
-       $registerCaseIndex++
+            Assert-Status $r 400 $testCase.Name
+        }
 
-       if ($registerCaseIndex -eq 5 -and $registerCaseIndex -lt $authCases.Count) {
-           Write-Host 'Waiting 61 seconds before the final registration boundary case...' -ForegroundColor Yellow
-           Start-Sleep -Seconds 61
-       }
-   }
+        $registerCaseIndex++
+
+        if ($registerCaseIndex -eq 5 -and $registerCaseIndex -lt $authCases.Count) {
+            Write-Host 'Waiting 61 seconds before the final registration boundary case...' -ForegroundColor Yellow
+            Start-Sleep -Seconds 61
+        }
+    }
+
     $loginCases = @(
         @{
             Name = 'Login rejects malformed email'
@@ -139,49 +141,45 @@ function Invoke-ValidationBoundaryTests {
 
     # ----------------------------------------------------------
     # 2. Property search pagination boundaries
-    # The implementation normalizes these values.
+    # Invalid values must be rejected by SearchPropertiesQueryDto.
     # ----------------------------------------------------------
 
-    $paginationCases = @(
+    $invalidPaginationCases = @(
         @{
-            Name = 'Property page zero normalizes to page one'
+            Name = 'Property page zero is rejected'
             Path = '/properties?page=0'
-            Field = 'pagination.page'
-            Expected = 1
         },
         @{
-            Name = 'Negative property page normalizes to page one'
+            Name = 'Negative property page is rejected'
             Path = '/properties?page=-5'
-            Field = 'pagination.page'
-            Expected = 1
         },
         @{
-            Name = 'Non-numeric property page defaults to page one'
+            Name = 'Non-numeric property page is rejected'
             Path = '/properties?page=invalid'
-            Field = 'pagination.page'
-            Expected = 1
         },
         @{
-            Name = 'Property limit zero normalizes to one'
+            Name = 'Fractional property page is rejected'
+            Path = '/properties?page=1.5'
+        },
+        @{
+            Name = 'Property limit zero is rejected'
             Path = '/properties?limit=0'
-            Field = 'pagination.limit'
-            Expected = 1
         },
         @{
-            Name = 'Property limit above maximum normalizes to 50'
+            Name = 'Property limit above maximum is rejected'
             Path = '/properties?limit=51'
-            Field = 'pagination.limit'
-            Expected = 50
         },
         @{
-            Name = 'Non-numeric property limit defaults to 20'
+            Name = 'Non-numeric property limit is rejected'
             Path = '/properties?limit=invalid'
-            Field = 'pagination.limit'
-            Expected = 20
+        },
+        @{
+            Name = 'Fractional property limit is rejected'
+            Path = '/properties?limit=2.5'
         }
     )
 
-    foreach ($case in $paginationCases) {
+    foreach ($case in $invalidPaginationCases) {
         $testCase = $case
 
         Invoke-ApiTest -Name $testCase.Name -Test {
@@ -189,21 +187,48 @@ function Invoke-ValidationBoundaryTests {
                 -Method GET `
                 -Path $testCase.Path
 
-            Assert-Status $r 200 $testCase.Name
-
-            $actual = Get-ApiField `
-                -Object $r.Body `
-                -Path $testCase.Field
-
-            Assert-True `
-                -Condition (([int]$actual) -eq ([int]$testCase.Expected)) `
-                -Message (
-                    "Expected {0}={1}, got {2}." -f
-                    $testCase.Field,
-                    $testCase.Expected,
-                    $actual
-                )
+            Assert-Status $r 400 $testCase.Name
         }
+    }
+
+    Invoke-ApiTest -Name 'Property search uses default pagination values' -Test {
+        $r = Invoke-ApiRequest `
+            -Method GET `
+            -Path '/properties'
+
+        Assert-Status $r 200 'Default property search'
+
+        $actualPage = [int](
+            Get-ApiField -Object $r.Body -Path 'pagination.page'
+        )
+
+        $actualLimit = [int](
+            Get-ApiField -Object $r.Body -Path 'pagination.limit'
+        )
+
+        Assert-True `
+            -Condition ($actualPage -eq 1 -and $actualLimit -eq 20) `
+            -Message "Expected page=1 and limit=20; got page=$actualPage and limit=$actualLimit."
+    }
+
+    Invoke-ApiTest -Name 'Property search accepts valid pagination boundaries' -Test {
+        $r = Invoke-ApiRequest `
+            -Method GET `
+            -Path '/properties?page=2&limit=50'
+
+        Assert-Status $r 200 'Valid property pagination'
+
+        $actualPage = [int](
+            Get-ApiField -Object $r.Body -Path 'pagination.page'
+        )
+
+        $actualLimit = [int](
+            Get-ApiField -Object $r.Body -Path 'pagination.limit'
+        )
+
+        Assert-True `
+            -Condition ($actualPage -eq 2 -and $actualLimit -eq 50) `
+            -Message "Expected page=2 and limit=50; got page=$actualPage and limit=$actualLimit."
     }
 
     Invoke-ApiTest -Name 'Whitespace-only city behaves like an unfiltered search' -Test {
@@ -289,6 +314,7 @@ function Invoke-ValidationBoundaryTests {
                     -Path $testCase.Path
 
                 $expectedStatus = 400
+
                 if ($null -ne $testCase.Expected) {
                     $expectedStatus = [int]$testCase.Expected
                 }

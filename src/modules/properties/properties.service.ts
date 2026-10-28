@@ -13,13 +13,8 @@ import {
 import { PrismaService } from '../../database/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { CreatePropertyDto } from './dto/create-property.dto';
+import { SearchPropertiesQueryDto } from './dto/search-properties-query.dto';
 import { UpdatePropertyDto } from './dto/update-property.dto';
-
-interface PropertySearchParams {
-  city?: string;
-  page?: string | number;
-  limit?: string | number;
-}
 
 const SEARCH_CACHE_TTL_SECONDS = 60;
 const SEARCH_CACHE_VERSION_KEY = 'properties:search:version';
@@ -128,26 +123,10 @@ export class PropertiesService {
   }
 
   async listPublished(
-    params: PropertySearchParams = {},
+    params: SearchPropertiesQueryDto = new SearchPropertiesQueryDto(),
   ): Promise<PublishedPropertySearchResult> {
-    const parsedPage = Number.parseInt(
-      String(params.page ?? '1'),
-      10,
-    );
-
-    const parsedLimit = Number.parseInt(
-      String(params.limit ?? '20'),
-      10,
-    );
-
-    const page = Number.isFinite(parsedPage)
-      ? Math.max(1, parsedPage)
-      : 1;
-
-    const limit = Number.isFinite(parsedLimit)
-      ? Math.min(50, Math.max(1, parsedLimit))
-      : 20;
-
+    const page = params.page ?? 1;
+    const limit = params.limit ?? 20;
     const city = params.city?.trim() ?? '';
 
     const where: Prisma.PropertyWhereInput = {
@@ -251,148 +230,156 @@ export class PropertiesService {
     return serializeProperty(property);
   }
 
-  async updateForHost(
-    hostId: string,
-    propertyId: string,
-    input: UpdatePropertyDto,
-  ): Promise<SerializedProperty> {
-    if (Object.keys(input).length === 0) {
-      throw new BadRequestException(
-        'At least one property field must be provided.',
-      );
-    }
+async updateForHost(
+  hostId: string,
+  propertyId: string,
+  input: UpdatePropertyDto,
+): Promise<SerializedProperty> {
+  if (Object.keys(input).length === 0) {
+    throw new BadRequestException(
+      'At least one property field must be provided.',
+    );
+  }
 
-    const existing = await this.prisma.property.findFirst({
-      where: {
-        id: propertyId,
-        hostId,
-      },
-      select: { id: true },
-    });
+  const data: Prisma.PropertyUpdateInput = {};
 
-    if (!existing) {
+  if (input.title !== undefined) {
+    data.title = input.title;
+  }
+
+  if (input.description !== undefined) {
+    data.description = input.description;
+  }
+
+  if (input.city !== undefined) {
+    data.city = input.city;
+  }
+
+  if (input.address !== undefined) {
+    data.address = input.address;
+  }
+
+  const property = await this.prisma.$transaction(async (tx) => {
+    // Lock the property row and verify ownership atomically.
+    const lockedProperties = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+      FROM "properties"
+      WHERE "id" = ${propertyId}
+        AND "hostId" = ${hostId}
+      FOR UPDATE
+    `;
+
+    if (lockedProperties.length === 0) {
       throw new NotFoundException('Property not found.');
     }
 
-    const data: Prisma.PropertyUpdateInput = {};
+    const lockedPropertyId = lockedProperties[0].id;
 
-    if (input.title !== undefined) {
-      data.title = input.title;
-    }
-
-    if (input.description !== undefined) {
-      data.description = input.description;
-    }
-
-    if (input.city !== undefined) {
-      data.city = input.city;
-    }
-
-    if (input.address !== undefined) {
-      data.address = input.address;
-    }
-
-    const property = await this.prisma.$transaction(async (tx) => {
+    // Only update scalar fields when values were supplied.
+    if (Object.keys(data).length > 0) {
       await tx.property.update({
-        where: { id: existing.id },
+        where: { id: lockedPropertyId },
         data,
       });
+    }
 
-      if (input.imageUrls !== undefined) {
-        await tx.propertyImage.deleteMany({
-          where: { propertyId },
-        });
-
-        if (input.imageUrls.length > 0) {
-          await tx.propertyImage.createMany({
-            data: input.imageUrls.map((url, sortOrder) => ({
-              propertyId,
-              url,
-              sortOrder,
-            })),
-          });
-        }
-      }
-
-      if (input.amenitySlugs !== undefined) {
-        const amenityIds = await this.resolveAmenityIds(
-          tx,
-          input.amenitySlugs,
-        );
-
-        await tx.propertyAmenity.deleteMany({
-          where: { propertyId },
-        });
-
-        if (amenityIds.length > 0) {
-          await tx.propertyAmenity.createMany({
-            data: amenityIds.map((amenityId) => ({
-              propertyId,
-              amenityId,
-            })),
-          });
-        }
-      }
-
-      return tx.property.findUniqueOrThrow({
-        where: { id: existing.id },
-        include: propertyDetailsInclude,
+    if (input.imageUrls !== undefined) {
+      await tx.propertyImage.deleteMany({
+        where: { propertyId: lockedPropertyId },
       });
+
+      if (input.imageUrls.length > 0) {
+        await tx.propertyImage.createMany({
+          data: input.imageUrls.map((url, sortOrder) => ({
+            propertyId: lockedPropertyId,
+            url,
+            sortOrder,
+          })),
+        });
+      }
+    }
+
+    if (input.amenitySlugs !== undefined) {
+      const amenityIds = await this.resolveAmenityIds(
+        tx,
+        input.amenitySlugs,
+      );
+
+      await tx.propertyAmenity.deleteMany({
+        where: { propertyId: lockedPropertyId },
+      });
+
+      if (amenityIds.length > 0) {
+        await tx.propertyAmenity.createMany({
+          data: amenityIds.map((amenityId) => ({
+            propertyId: lockedPropertyId,
+            amenityId,
+          })),
+        });
+      }
+    }
+
+    return tx.property.findUniqueOrThrow({
+      where: { id: lockedPropertyId },
+      include: propertyDetailsInclude,
+    });
+  });
+
+  await this.invalidateSearchCache();
+
+  return serializeProperty(property);
+}
+
+async setStatus(
+  adminId: string,
+  propertyId: string,
+  status: Extract<ListingStatus, 'PUBLISHED' | 'SUSPENDED'>,
+): Promise<SerializedProperty> {
+  const property = await this.prisma.$transaction(async (tx) => {
+    const lockedProperties = await tx.$queryRaw<
+     Array<{ id: string; status: string }>
+    >`
+      SELECT "id", "status"::text AS "status"
+      FROM "properties"
+      WHERE "id" = ${propertyId}
+      FOR UPDATE
+    `;
+
+    if (lockedProperties.length === 0) {
+      throw new NotFoundException('Property not found.');
+    }
+
+    const existingStatus = lockedProperties[0].status;
+
+    const updatedProperty = await tx.property.update({
+      where: { id: lockedProperties[0].id },
+      data: { status },
+      include: propertyDetailsInclude,
     });
 
-    await this.invalidateSearchCache();
-
-    return serializeProperty(property);
-  }
-
-  async setStatus(
-    adminId: string,
-    propertyId: string,
-    status: Extract<ListingStatus, 'PUBLISHED' | 'SUSPENDED'>,
-  ): Promise<SerializedProperty> {
-    const property = await this.prisma.$transaction(async (tx) => {
-      const existing = await tx.property.findUnique({
-        where: { id: propertyId },
-        select: {
-          id: true,
-          status: true,
+    await tx.auditEvent.create({
+      data: {
+        actorId: adminId,
+        action:
+          status === ListingStatus.PUBLISHED
+            ? 'PROPERTY_PUBLISHED'
+            : 'PROPERTY_SUSPENDED',
+        entityType: 'Property',
+        entityId: propertyId,
+        metadata: {
+          previousStatus: existingStatus,
+          newStatus: status,
         },
-      });
-
-      if (!existing) {
-        throw new NotFoundException('Property not found.');
-      }
-
-      const updatedProperty = await tx.property.update({
-        where: { id: propertyId },
-        data: { status },
-        include: propertyDetailsInclude,
-      });
-
-      await tx.auditEvent.create({
-        data: {
-          actorId: adminId,
-          action:
-            status === ListingStatus.PUBLISHED
-              ? 'PROPERTY_PUBLISHED'
-              : 'PROPERTY_SUSPENDED',
-          entityType: 'Property',
-          entityId: propertyId,
-          metadata: {
-            previousStatus: existing.status,
-            newStatus: status,
-          },
-        },
-      });
-
-      return serializeProperty(updatedProperty);
+      },
     });
 
-    await this.invalidateSearchCache();
+    return serializeProperty(updatedProperty);
+  });
 
-    return property;
-  }
+  await this.invalidateSearchCache();
 
+  return property;
+}
   private async invalidateSearchCache(): Promise<void> {
     try {
       await this.redis.increment(SEARCH_CACHE_VERSION_KEY);
@@ -419,6 +406,7 @@ export class PropertiesService {
     if (amenities.length !== slugs.length) {
       const found = new Set(amenities.map((amenity) => amenity.slug));
       const unknownSlugs = slugs.filter((slug) => !found.has(slug));
+
       throw new BadRequestException(
         `Unknown amenity slugs: ${unknownSlugs.join(', ')}`,
       );

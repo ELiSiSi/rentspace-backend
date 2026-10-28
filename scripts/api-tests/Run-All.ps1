@@ -13,6 +13,7 @@ param(
 . "$PSScriptRoot\07-openapi.ps1"
 . "$PSScriptRoot\08-concurrency.ps1"
 . "$PSScriptRoot\09-validation-boundaries.ps1"
+. "$PSScriptRoot\10-concurrency-100.ps1"
 
 if ($IncludeConcurrency -and -not $IncludeMutatingTests) {
     Write-Host 'Concurrency tests change booking data; pass both -IncludeMutatingTests and -IncludeConcurrency.' -ForegroundColor Red
@@ -36,6 +37,8 @@ Invoke-HealthTests
 Invoke-OpenApiTests
 Invoke-ValidationBoundaryTests
 Invoke-ConcurrencyTests
+Invoke-100ConcurrentHoldTest
+Invoke-100DifferentUnitsTest
 
 $success = Complete-ApiTestRun
 if (-not $success) { exit 1 } else { exit 0 }

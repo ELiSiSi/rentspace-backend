@@ -94,3 +94,12 @@ The script exits with code `0` if all executed tests pass, `1` if any test fails
 ## Important limits
 
 This is a reusable API-level smoke/integration suite, not a formal proof of every code branch or every production condition. Tests depending on seeded data require the configured seeded property/unit to exist and be publicly bookable. Check all `FAIL` results and the target data before treating a run as successful. The tests have been assembled from the repository routes and schemas, but have **not** been executed against your running server from this environment.
+
+## Concurrency stress-test notes
+
+- The same-unit 100-request test creates quotes through `POST /quotes`. This endpoint is limited to 60 requests per minute, so the test deliberately waits 61 seconds before quote preparation and pauses again when quote preparation reaches its pacing threshold.
+- The separate 100-different-units test creates unique fixtures in the dedicated `rehletna_stay_test` database, then sends all 100 `POST /bookings/holds` requests through HTTP using distinct idempotency keys.
+- The different-units test expects 100 HTTP 201 responses and zero HTTP 409 conflicts, followed by a PostgreSQL check for 100 active bookings across 100 distinct units.
+- The different-units test waits 61 seconds before sending its hold requests to avoid overlapping the preceding hold-rate-limit window.
+- Fixtures use a unique run identifier. Cleanup removes only rows created for that run. If requests remain in flight after timeout, cleanup is skipped to avoid deleting data while requests may still be processing.
+- Before running mutating tests, verify that the running API process itself uses `rehletna_stay_test`. Setting `DATABASE_URL` in the test PowerShell session does not change or verify the API process configuration.

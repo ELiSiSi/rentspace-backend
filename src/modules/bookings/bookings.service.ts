@@ -22,6 +22,7 @@ import {
   AdminBookingQueryDto,
   BookingListQueryDto,
 } from './dto/booking-list-query.dto';
+import { canonicalJsonStringify } from './utils/canonical-json-stringify';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const QUOTE_TTL_MS = 15 * 60 * 1000;
@@ -237,7 +238,7 @@ export class BookingsService {
 
     const operation = HOLD_OPERATION;
     const requestHash = createHash('sha256')
-      .update(JSON.stringify(dto))
+      .update(canonicalJsonStringify(dto))
       .digest('hex');
 
     const existing = await this.prisma.idempotencyRecord.findUnique({
@@ -273,7 +274,6 @@ export class BookingsService {
           },
         });
 
-        // First lookup prevents revealing a quote owned by another user.
         const initialQuote = await tx.quote.findFirst({
           where: {
             id: dto.quoteId,
@@ -289,7 +289,6 @@ export class BookingsService {
           throw new NotFoundException('Quote not found');
         }
 
-        // Serialize hold creation and date blocking for this unit.
         const lockedUnits = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT "id"
           FROM "units"
@@ -301,8 +300,6 @@ export class BookingsService {
           throw new NotFoundException('Unit not found');
         }
 
-        // Re-read after locking, so competing requests cannot consume
-        // the same quote based on stale state.
         const quote = await tx.quote.findFirst({
           where: {
             id: dto.quoteId,
@@ -394,7 +391,6 @@ export class BookingsService {
           );
         }
 
-        // Conditional update consumes the quote only once.
         const consumed = await tx.quote.updateMany({
           where: {
             id: quote.id,
@@ -487,7 +483,6 @@ export class BookingsService {
       }
 
       if (this.isPrismaErrorCode(error, 'P2002')) {
-        // A concurrent request may have committed the same idempotency key.
         const record = await this.prisma.idempotencyRecord.findUnique({
           where: {
             userId_operation_key: { userId, operation, key },
@@ -522,7 +517,7 @@ export class BookingsService {
 
     const operation = 'CONFIRM_MOCK_PAYMENT';
     const requestHash = createHash('sha256')
-      .update(JSON.stringify(dto))
+      .update(canonicalJsonStringify(dto))
       .digest('hex');
 
     const existing = await this.prisma.idempotencyRecord.findUnique({
@@ -573,7 +568,6 @@ export class BookingsService {
           throw new NotFoundException('Booking not found');
         }
 
-        // Use the same unit-level lock as hold creation and date blocking.
         const lockedUnits = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT "id"
           FROM "units"
@@ -599,11 +593,9 @@ export class BookingsService {
         const checkedAt = new Date();
         const holdExpired =
           booking.status === BookingStatus.EXPIRED ||
-          (
-            booking.status === BookingStatus.PENDING_HOLD &&
+          (booking.status === BookingStatus.PENDING_HOLD &&
             booking.holdExpiresAt !== null &&
-            booking.holdExpiresAt <= checkedAt
-          );
+            booking.holdExpiresAt <= checkedAt);
 
         if (holdExpired) {
           await tx.booking.updateMany({
@@ -656,7 +648,6 @@ export class BookingsService {
             });
           }
 
-          // Do not persist a success-shaped idempotency response for expiry.
           await tx.idempotencyRecord.delete({
             where: {
               userId_operation_key: { userId, operation, key },
@@ -762,7 +753,6 @@ export class BookingsService {
           };
         }
 
-        // Evaluate hold expiry again immediately before confirmation.
         const confirmAt = new Date();
 
         const changed = await tx.booking.updateMany({
@@ -786,11 +776,9 @@ export class BookingsService {
 
           const expiredDuringPayment =
             latest?.status === BookingStatus.EXPIRED ||
-            (
-              latest?.status === BookingStatus.PENDING_HOLD &&
+            (latest?.status === BookingStatus.PENDING_HOLD &&
               latest.holdExpiresAt !== null &&
-              latest.holdExpiresAt <= new Date()
-            );
+              latest.holdExpiresAt <= new Date());
 
           if (expiredDuringPayment) {
             await tx.booking.updateMany({
@@ -1254,7 +1242,7 @@ export class BookingsService {
 
     if (record.responseBody === null) {
       throw new ConflictException(
-        'No stored response exists for this Idempotency-Key',
+        'A request with this Idempotency-Key is currently being processed. Please retry shortly.',
       );
     }
 

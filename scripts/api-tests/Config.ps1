@@ -6,7 +6,7 @@ $resolvedHostPassword = $env:API_TEST_HOST_PASSWORD
 if ([string]::IsNullOrWhiteSpace($resolvedHostPassword)) { $resolvedHostPassword = $env:SEED_HOST_PASSWORD }
 
 $global:ApiTestConfig = [ordered]@{
-    BaseUrl        = 'http://127.0.0.1:3001'
+    BaseUrl        = 'http://127.0.0.1:3000'
     TimeoutSec     = 25
     SeedPropertyId = 'seed-property-demo'
     SeedUnitId     = 'seed-unit-demo'

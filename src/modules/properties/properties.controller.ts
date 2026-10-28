@@ -17,7 +17,6 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
-  ApiQuery,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -30,6 +29,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 
 import { CreatePropertyDto } from './dto/create-property.dto';
+import { SearchPropertiesQueryDto } from './dto/search-properties-query.dto';
 import { UpdatePropertyDto } from './dto/update-property.dto';
 import { PropertiesService } from './properties.service';
 
@@ -43,32 +43,13 @@ export class PropertiesController {
   @Get('properties')
   @ApiOperation({ summary: 'Search published properties' })
   @ApiOkResponse({ description: 'Published properties returned' })
-  @ApiQuery({ name: 'city', type: 'string', required: false })
-  @ApiQuery({
-    name: 'page',
-    type: 'integer',
-    required: false,
-    minimum: 1,
-    default: 1,
-  })
-  @ApiQuery({
-    name: 'limit',
-    type: 'integer',
-    required: false,
-    minimum: 1,
-    maximum: 50,
-    default: 20,
+  @ApiBadRequestResponse({
+    description: 'Search query parameters are invalid',
   })
   listPublished(
-    @Query('city') city?: string,
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
+    @Query() query: SearchPropertiesQueryDto,
   ) {
-    return this.propertiesService.listPublished({
-      city,
-      page,
-      limit,
-    });
+    return this.propertiesService.listPublished(query);
   }
 
   @Get('properties/:id')
@@ -89,7 +70,9 @@ export class PropertiesController {
   @ApiCreatedResponse({ description: 'Property created as a draft' })
   @ApiBadRequestResponse({ description: 'Property payload is invalid' })
   @ApiUnauthorizedResponse({ description: 'Authentication is required' })
-  @ApiForbiddenResponse({ description: 'The caller must have the HOST role' })
+  @ApiForbiddenResponse({
+    description: 'The caller must have the HOST role',
+  })
   createForHost(
     @CurrentUser('userId') hostId: string,
     @Body() dto: CreatePropertyDto,
@@ -108,7 +91,9 @@ export class PropertiesController {
   @ApiOkResponse({ description: 'Property updated' })
   @ApiBadRequestResponse({ description: 'Property payload is invalid' })
   @ApiUnauthorizedResponse({ description: 'Authentication is required' })
-  @ApiForbiddenResponse({ description: 'The caller must have the HOST role' })
+  @ApiForbiddenResponse({
+    description: 'The caller must have the HOST role',
+  })
   @ApiNotFoundResponse({ description: 'Property not found or not owned' })
   updateForHost(
     @CurrentUser('userId') hostId: string,
