@@ -1,3 +1,5 @@
+![CI](https://github.com/ELiSiSi/rentspace-backend/actions/workflows/ci.yml/badge.svg)
+
 # Rehletna Stay Backend
 
 Property discovery, availability and booking backend: search available stays, quote a price, hold a booking temporarily, take a mock payment, confirm.
