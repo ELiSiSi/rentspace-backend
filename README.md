@@ -1,6 +1,8 @@
 # Rehletna Stay Backend
 
-Backend assessment project for property discovery, availability, price quotation, temporary booking holds, mock payments, and booking confirmation.
+Property discovery, availability and booking backend: search available stays, quote a price, hold a booking temporarily, take a mock payment, confirm.
+
+Built in November 2026 as the take-home assessment for Rehletna, where I interned as a backend developer.
 
 ## Stack
 
@@ -91,7 +93,7 @@ The JSON and YAML specifications document the same API paths and HTTP methods.
   GET /bookings/me?limit=50&cursor=<nextCursor>
   ```
 
-  The default page size is 50 and the maximum is 100. Responses include `nextCursor`, which is `null` when there are no further results.
+ The default page size is 50 and the maximum is 100. Responses include `nextCursor`, which is `null` when there are no further results.
 - `POST /payments/mock/confirm` accepts `outcome: "SUCCEEDED"` or `outcome: "FAILED"`; omitting `outcome` uses the successful mock result. A failed attempt is recorded atomically, transitions the booking to `PAYMENT_FAILED`, and releases its inventory.
 
 ## Health Endpoints
